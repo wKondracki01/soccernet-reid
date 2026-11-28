@@ -775,53 +775,56 @@ def result_tables(runs: dict[str, dict], runs_dir: Path, bootstrap: dict[str, di
         "(\\emph{ResNet-34}, strata trójkowa, PK-SA-BH, AUG-MED, 60 epok)", BASE_SEEDS))
 
     # final configuration on validation and test
-    test = [tuple(float(json.loads((runs_dir / run / "eval_test.json").read_text())[m]) for m in METRICS)
-            for run in FINAL_SEEDS]
+    test = []
+    for run in FINAL_SEEDS:
+        evaluation = json.loads((runs_dir / run / "eval_test.json").read_text())
+        test.append(tuple(float(evaluation[metric]) for metric in METRICS))
     valid = [scores(runs_dir, run) for run in FINAL_SEEDS]
-    rows = [[f"ziarno {run_config(runs_dir, run)['seed']}", *[pl(v) for v in v_row], *[pl(v) for v in t_row]]
+    rows = [[f"Ziarno {run_config(runs_dir, run)['seed']}", *[pl(v) for v in v_row], *[pl(v) for v in t_row]]
             for run, v_row, t_row in zip(FINAL_SEEDS, valid, test, strict=True)]
     columns = [*zip(*valid, strict=True), *zip(*test, strict=True)]
-    rows += [None, ["średnia", *[bold(pl(statistics.mean(c))) for c in columns]],
-             ["odch. std.", *[pl(statistics.stdev(c)) for c in columns]]]
+    rows += [None, ["Średnia", *[pl(statistics.mean(c)) for c in columns]],
+             ["Odchylenie standardowe", *[pl(statistics.stdev(c)) for c in columns]]]
     tables.append(Table(
         "wyniki-koncowa",
-        "Wyniki konfiguracji końcowej (ResNet-34, strata trójkowa, PK-SA-BH, AUG-STRONG, 60 epok) "
-        "na zbiorze walidacyjnym i~testowym", "lrrrrrrrr",
+        "Wyniki trzech treningów konfiguracji końcowej na zbiorze walidacyjnym i~testowym "
+        "(\\emph{ResNet-34}, strata trójkowa, PK-SA-BH, AUG-STRONG, 60 epok)", "lrrrrrrrr",
         [["", "\\multicolumn{4}{c}{Zbiór walidacyjny}", "\\multicolumn{4}{c}{Zbiór testowy}"],
-         ["Trening", *METRIC_HEADER, *METRIC_HEADER]], rows, size="\\footnotesize"))
+         ["Trening", *METRIC_HEADER, *METRIC_HEADER]], rows,
+        notes="Podano wyniki bez re-rankingu. Odchylenie standardowe obliczono z~próby trzech treningów.",
+        arraystretch=1.18, tabcolsep=2, width="0.97\\linewidth"))
 
     # re-ranking: mean and standard deviation over the three final trainings
-    methods = (("bez re-rankingu", None), ("k-reciprocal", "k_reciprocal"),
-               ("normalizacja po zapytaniach", "dual_softmax"), ("obie metody", "both"))
+    methods = (("Bez re-rankingu", None), ("Metoda k-reciprocal", "k_reciprocal"),
+               ("Normalizacja po zapytaniach", "dual_softmax"), ("Wariant łączony", "both"))
     rows = []
-    for split, label, file_name, key in (("valid", "walidacyjny", "rerank_valid.json", "best"),
-                                         ("test", "testowy", "rerank_test.json", "methods")):
+    for split, file_name, key in (("Walidacyjny", "rerank_valid.json", "best"),
+                                 ("Testowy", "rerank_test.json", "methods")):
         files = [json.loads((runs_dir / run / file_name).read_text()) for run in FINAL_SEEDS]
-        baseline = statistics.mean(f["baseline"]["mAP"] for f in files)
-        block = []
-        for method_label, method in methods:
+        means = []
+        deviations = []
+        for _, method in methods:
             per_seed = [f["baseline"] if method is None else f[key][method]["metrics"] for f in files]
-            mean_map, sd_map = mean_sd([m["mAP"] for m in per_seed])
-            mean_r1, sd_r1 = mean_sd([m["rank-1"] for m in per_seed])
-            block.append((method_label, mean_map, sd_map, mean_r1, sd_r1,
-                          statistics.mean(m["rank-5"] for m in per_seed),
-                          statistics.mean(m["rank-10"] for m in per_seed)))
-        top = max(b[1] for b in block)
-        for k, (method_label, mean_map, sd_map, mean_r1, sd_r1, r5, r10) in enumerate(block):
-            emphasise = bold if mean_map == top else (lambda text: text)
-            rows.append([
-                label if k == 0 else "", method_label,
-                emphasise(pl(mean_map)) + f" $\\pm$ {pl(sd_map)}", pl(mean_r1) + f" $\\pm$ {pl(sd_r1)}",
-                pl(r5), pl(r10), DASH if k == 0 else points(mean_map - baseline),
-            ])
-        if split == "valid":
+            statistics_by_metric = [mean_sd([result[metric] for result in per_seed]) for metric in METRICS]
+            means.append(tuple(mean for mean, sd in statistics_by_metric))
+            deviations.append(tuple(sd for mean, sd in statistics_by_metric))
+        if rows:
             rows.append(None)
+        rows.append([f"\\multicolumn{{6}}{{l}}{{{split}}}"])
+        baseline = means[0][0]
+        for (label, method), mean, sd, cells in zip(methods, means, deviations, metric_cells(means), strict=True):
+            cells[0] += rf"\,$\pm$\,{pl(sd[0])}"
+            cells[1] += rf"\,$\pm$\,{pl(sd[1])}"
+            gain = "" if method is None else points(mean[0] - baseline)
+            rows.append([label, *cells, gain])
     tables.append(Table(
-        "wyniki-reranking",
-        "Wyniki re-rankingu dla konfiguracji końcowej, średnia i~odchylenie standardowe z~trzech treningów "
-        "(parametry dobrane na zbiorze walidacyjnym i~zastosowane bez zmian na zbiorze testowym)",
-        "llrrrrr", [["Zbiór", "Wariant", "mAP", "Rank-1", "Rank-5", "Rank-10", "Zysk mAP [p.p.]"]], rows,
-        size="\\footnotesize"))
+        "wyniki-reranking", "Wyniki re-rankingu dla konfiguracji końcowej na zbiorze walidacyjnym i~testowym",
+        "lrrrrr", [["Zbiór i~wariant", *METRIC_HEADER, "Zysk [p.p.]"]], rows,
+        notes="Podano średnie z~trzech treningów, a~dla mAP i~Rank-1 także odchylenie standardowe z~próby. "
+              "Zysk oznacza wzrost średniego mAP względem wyniku bez re-rankingu na danym zbiorze. "
+              "Parametry dobrano osobno dla każdego modelu na zbiorze walidacyjnym i~zastosowano bez zmian "
+              "na zbiorze testowym.",
+        arraystretch=1.18, tabcolsep=2, width="0.97\\linewidth"))
 
     # embedding size
     final_mean = tuple(statistics.mean(col) for col in zip(*valid, strict=True))
