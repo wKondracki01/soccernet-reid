@@ -207,6 +207,35 @@ def test_computational_cost_keeps_family_order_and_code_mapping() -> None:
     script.render(table)
 
 
+def test_reranking_table_has_a_bold_block_per_set_and_the_gain_over_two_header_lines(tmp_path) -> None:
+    script = _load_script()
+
+    def result(m: float) -> dict:
+        return {"mAP": m, "rank-1": m - 0.05, "rank-5": 0.94, "rank-10": 0.98}
+
+    for k, run in enumerate(("A", "B", "C")):
+        (tmp_path / run).mkdir()
+        base = 0.800 + 0.001 * k
+        methods = {name: {"metrics": result(base + gain)}
+                   for name, gain in (("k_reciprocal", 0.003), ("dual_softmax", 0.010), ("both", 0.020))}
+        for file_name, key in (("rerank_valid.json", "best"), ("rerank_test.json", "methods")):
+            (tmp_path / run / file_name).write_text(json.dumps({"baseline": result(base), key: methods}))
+    table = script.reranking_table(tmp_path, ("A", "B", "C"))
+    text = script.render(table)
+    # "Zysk mAP [p.p.]", as the author named the column, over two lines, so that the table fits the text
+    assert table.header == [["", "", "", "", "", "Zysk mAP"], ["Wariant", "mAP", "Rank-1", "Rank-5", "Rank-10", "[p.p.]"]]
+    # each set opens its block in bold, as the stage headings of the appendix table
+    assert "\\multicolumn{6}{l}{\\textbf{Zbiór walidacyjny}} \\\\" in text
+    assert "\\multicolumn{6}{l}{\\textbf{Zbiór testowy}} \\\\" in text
+    rows = [row for row in table.rows if row is not None and not row[0].startswith("\\multicolumn")]
+    # the variants are named as in section 4.6, k-reciprocal in italics
+    assert [row[0] for row in rows] == [label for label, _ in script.RERANKING_METHODS] * 2
+    assert rows[1][0] == "Metoda \\emph{k-reciprocal}"
+    # the gain in mean mAP over retrieval without re-ranking; the row without re-ranking has no gain
+    assert [row[-1] for row in rows] == ["", "+0,30", "+1,00", "+2,00"] * 2
+    assert "Zysk mAP liczono względem wyszukiwania bez re-rankingu" in table.notes
+
+
 def test_cost_grid_has_four_number_columns_of_one_width() -> None:
     script = _load_script()
     column = ">{\\raggedleft\\arraybackslash}p{0.18\\linewidth}"

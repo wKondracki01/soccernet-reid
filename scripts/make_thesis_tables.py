@@ -689,6 +689,52 @@ def loss_results_tables(runs_dir: Path, bootstrap: dict[str, dict]) -> list[Tabl
     return [best, settings]
 
 
+# Rows of the re-ranking table, named as in section 4.6 of the thesis; the code names the query normalisation
+# dual_softmax and the combined variant both.
+RERANKING_METHODS = (("Bez re-rankingu", None), ("Metoda \\emph{k-reciprocal}", "k_reciprocal"),
+                     ("Normalizacja po zapytaniach", "dual_softmax"), ("Wariant łączony", "both"))
+
+
+def reranking_table(runs_dir: Path, runs: tuple[str, ...] = FINAL_SEEDS) -> Table:
+    """Re-ranking of the final configuration, the mean over its trainings, with one block per set.
+
+    Each block opens with the name of its set in bold, as the stage headings of the appendix table. mAP and
+    Rank-1 carry the sample standard deviation, the best mean of every column of a block is bold, and the last
+    column is the gain in mean mAP over retrieval without re-ranking on the same set, computed from the full
+    values. The name of that column stands over two header lines, so that the column is no wider than its
+    numbers and the table fits the width of the text.
+    """
+    rows: list[list[str] | None] = []
+    for heading, file_name, key in (("Zbiór walidacyjny", "rerank_valid.json", "best"),
+                                    ("Zbiór testowy", "rerank_test.json", "methods")):
+        files = [json.loads((runs_dir / run / file_name).read_text()) for run in runs]
+        means = []
+        deviations = []
+        for _, method in RERANKING_METHODS:
+            per_seed = [f["baseline"] if method is None else f[key][method]["metrics"] for f in files]
+            statistics_by_metric = [mean_sd([result[metric] for result in per_seed]) for metric in METRICS]
+            means.append(tuple(mean for mean, sd in statistics_by_metric))
+            deviations.append(tuple(sd for mean, sd in statistics_by_metric))
+        if rows:
+            rows.append(None)
+        rows.append([f"\\multicolumn{{6}}{{l}}{{\\textbf{{{heading}}}}}"])
+        baseline = means[0][0]
+        for (label, method), mean, sd, cells in zip(RERANKING_METHODS, means, deviations, metric_cells(means),
+                                                    strict=True):
+            cells[0] += rf"\,$\pm$\,{pl(sd[0])}"
+            cells[1] += rf"\,$\pm$\,{pl(sd[1])}"
+            gain = "" if method is None else points(mean[0] - baseline)
+            rows.append([label, *cells, gain])
+    return Table(
+        "wyniki-reranking", "Wyniki re-rankingu dla konfiguracji końcowej na zbiorze walidacyjnym i~testowym",
+        "lrrrrr", [["", "", "", "", "", "Zysk mAP"], ["Wariant", *METRIC_HEADER, "[p.p.]"]], rows,
+        notes="Podano średnie z~trzech treningów, a~dla mAP i~Rank-1 także odchylenie standardowe z~próby. "
+              "Zysk mAP liczono względem wyszukiwania bez re-rankingu na tym samym zbiorze. "
+              "Parametry dobrano osobno dla każdego modelu na zbiorze walidacyjnym i~zastosowano bez zmian "
+              "na zbiorze testowym.",
+        arraystretch=1.18, tabcolsep=2, width="0.97\\linewidth")
+
+
 def result_tables(runs: dict[str, dict], runs_dir: Path, bootstrap: dict[str, dict], speed: dict,
                   untrained: dict) -> list[Table]:
     def table_of_runs(name: str, caption: str, spec: str, header: list[str], labelled: list[tuple[list[str], str]],
@@ -785,46 +831,17 @@ def result_tables(runs: dict[str, dict], runs_dir: Path, bootstrap: dict[str, di
     columns = [*zip(*valid, strict=True), *zip(*test, strict=True)]
     rows += [None, ["Średnia", *[pl(statistics.mean(c)) for c in columns]],
              ["Odchylenie standardowe", *[pl(statistics.stdev(c)) for c in columns]]]
+    # the caption says that the table holds no re-ranking, so that it needs no note, like the table of the
+    # three base trainings; the sample standard deviation is stated in the thesis text and in chapter 4
     tables.append(Table(
         "wyniki-koncowa",
-        "Wyniki trzech treningów konfiguracji końcowej na zbiorze walidacyjnym i~testowym "
+        "Wyniki trzech treningów konfiguracji końcowej bez re-rankingu na zbiorze walidacyjnym i~testowym "
         "(\\emph{ResNet-34}, strata trójkowa, PK-SA-BH, AUG-STRONG, 60 epok)", "lrrrrrrrr",
         [["", "\\multicolumn{4}{c}{Zbiór walidacyjny}", "\\multicolumn{4}{c}{Zbiór testowy}"],
          ["Trening", *METRIC_HEADER, *METRIC_HEADER]], rows,
-        notes="Podano wyniki bez re-rankingu. Odchylenie standardowe obliczono z~próby trzech treningów.",
         arraystretch=1.18, tabcolsep=2, width="0.97\\linewidth"))
 
-    # re-ranking: mean and standard deviation over the three final trainings
-    methods = (("Bez re-rankingu", None), ("Metoda k-reciprocal", "k_reciprocal"),
-               ("Normalizacja po zapytaniach", "dual_softmax"), ("Wariant łączony", "both"))
-    rows = []
-    for split, file_name, key in (("Walidacyjny", "rerank_valid.json", "best"),
-                                 ("Testowy", "rerank_test.json", "methods")):
-        files = [json.loads((runs_dir / run / file_name).read_text()) for run in FINAL_SEEDS]
-        means = []
-        deviations = []
-        for _, method in methods:
-            per_seed = [f["baseline"] if method is None else f[key][method]["metrics"] for f in files]
-            statistics_by_metric = [mean_sd([result[metric] for result in per_seed]) for metric in METRICS]
-            means.append(tuple(mean for mean, sd in statistics_by_metric))
-            deviations.append(tuple(sd for mean, sd in statistics_by_metric))
-        if rows:
-            rows.append(None)
-        rows.append([f"\\multicolumn{{6}}{{l}}{{{split}}}"])
-        baseline = means[0][0]
-        for (label, method), mean, sd, cells in zip(methods, means, deviations, metric_cells(means), strict=True):
-            cells[0] += rf"\,$\pm$\,{pl(sd[0])}"
-            cells[1] += rf"\,$\pm$\,{pl(sd[1])}"
-            gain = "" if method is None else points(mean[0] - baseline)
-            rows.append([label, *cells, gain])
-    tables.append(Table(
-        "wyniki-reranking", "Wyniki re-rankingu dla konfiguracji końcowej na zbiorze walidacyjnym i~testowym",
-        "lrrrrr", [["Zbiór i~wariant", *METRIC_HEADER, "Zysk [p.p.]"]], rows,
-        notes="Podano średnie z~trzech treningów, a~dla mAP i~Rank-1 także odchylenie standardowe z~próby. "
-              "Zysk oznacza wzrost średniego mAP względem wyniku bez re-rankingu na danym zbiorze. "
-              "Parametry dobrano osobno dla każdego modelu na zbiorze walidacyjnym i~zastosowano bez zmian "
-              "na zbiorze testowym.",
-        arraystretch=1.18, tabcolsep=2, width="0.97\\linewidth"))
+    tables.append(reranking_table(runs_dir))
 
     # embedding size
     final_mean = tuple(statistics.mean(col) for col in zip(*valid, strict=True))
