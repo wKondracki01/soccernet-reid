@@ -692,8 +692,10 @@ def loss_results_tables(runs_dir: Path, bootstrap: dict[str, dict]) -> list[Tabl
 
 
 # Rows of the re-ranking table, named as in section 4.6 of the thesis; the code names the query normalisation
-# dual_softmax and the combined variant both.
-RERANKING_METHODS = (("Bez re-rankingu", None), ("Metoda \\emph{k-reciprocal}", "k_reciprocal"),
+# dual_softmax and the combined variant both. The name of the method stays upright, as every name in the
+# cells of the other tables (ResNet, EfficientNet, VGG, Circle, ArcFace, ...); the thesis sets names in italics
+# only in the text, the captions and the notes.
+RERANKING_METHODS = (("Bez re-rankingu", None), ("Metoda k-reciprocal", "k_reciprocal"),
                      ("Normalizacja po zapytaniach", "dual_softmax"), ("Wariant łączony", "both"))
 
 

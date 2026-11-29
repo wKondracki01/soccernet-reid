@@ -228,9 +228,9 @@ def test_reranking_table_has_a_bold_block_per_set_and_the_gain_over_two_header_l
     assert "\\multicolumn{6}{l}{\\textbf{Zbiór walidacyjny}} \\\\" in text
     assert "\\multicolumn{6}{l}{\\textbf{Zbiór testowy}} \\\\" in text
     rows = [row for row in table.rows if row is not None and not row[0].startswith("\\multicolumn")]
-    # the variants are named as in section 4.6, k-reciprocal in italics
+    # the variants are named as in section 4.6, upright like every name in the cells of the other tables
     assert [row[0] for row in rows] == [label for label, _ in script.RERANKING_METHODS] * 2
-    assert rows[1][0] == "Metoda \\emph{k-reciprocal}"
+    assert rows[1][0] == "Metoda k-reciprocal" and "\\emph" not in text.split("\\end{tabular*}")[0]
     # the gain in mean mAP over retrieval without re-ranking; the row without re-ranking is the reference, so
     # its cell does not apply and holds a dash, as in the tables of chapters 3 and 4
     assert [row[-1] for row in rows] == ["--", "+0,30", "+1,00", "+2,00"] * 2
