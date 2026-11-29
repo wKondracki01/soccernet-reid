@@ -231,8 +231,9 @@ def test_reranking_table_has_a_bold_block_per_set_and_the_gain_over_two_header_l
     # the variants are named as in section 4.6, k-reciprocal in italics
     assert [row[0] for row in rows] == [label for label, _ in script.RERANKING_METHODS] * 2
     assert rows[1][0] == "Metoda \\emph{k-reciprocal}"
-    # the gain in mean mAP over retrieval without re-ranking; the row without re-ranking has no gain
-    assert [row[-1] for row in rows] == ["", "+0,30", "+1,00", "+2,00"] * 2
+    # the gain in mean mAP over retrieval without re-ranking; the row without re-ranking is the reference, so
+    # its cell does not apply and holds a dash, as in the tables of chapters 3 and 4
+    assert [row[-1] for row in rows] == ["--", "+0,30", "+1,00", "+2,00"] * 2
     assert "Zysk mAP liczono względem wyszukiwania bez re-rankingu" in table.notes
 
 

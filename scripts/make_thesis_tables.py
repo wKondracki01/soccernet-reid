@@ -671,7 +671,9 @@ def loss_results_tables(runs_dir: Path, bootstrap: dict[str, dict]) -> list[Tabl
             cosine, dimension = embedding_geometry(runs_dir, run)
             rows.append([
                 loss if k == 0 else "", label, pl(scores(runs_dir, run)[0]), pl(cosine, 2), pl(dimension, 1),
-                "" if k == 0 else f"{points(delta)} {interval(low, high)}",
+                # the first setting is the reference of the difference, so its cell does not apply: a dash, as
+                # in the tables of chapters 3 and 4, and in the other tables with a difference or a gain
+                DASH if k == 0 else f"{points(delta)} {interval(low, high)}",
             ])
         rows.append(None)
     settings = Table(
@@ -723,7 +725,7 @@ def reranking_table(runs_dir: Path, runs: tuple[str, ...] = FINAL_SEEDS) -> Tabl
                                                     strict=True):
             cells[0] += rf"\,$\pm$\,{pl(sd[0])}"
             cells[1] += rf"\,$\pm$\,{pl(sd[1])}"
-            gain = "" if method is None else points(mean[0] - baseline)
+            gain = DASH if method is None else points(mean[0] - baseline)       # the reference has no gain
             rows.append([label, *cells, gain])
     return Table(
         "wyniki-reranking", "Wyniki re-rankingu dla konfiguracji końcowej na zbiorze walidacyjnym i~testowym",
@@ -786,7 +788,7 @@ def result_tables(runs: dict[str, dict], runs_dir: Path, bootstrap: dict[str, di
         ("Strata Multi-Similarity", "G5_MS"), ("Próbkowanie PK", "G5_PK"), ("Strata ArcFace", "G5_ARC_WD"),
     ]
     cells = metric_cells([scores(runs_dir, BASE_SEEDS[0])] + [scores(runs_dir, run) for _, run in variants])
-    rows = [["Konfiguracja bazowa", *cells[0], ""], None]
+    rows = [["Konfiguracja bazowa", *cells[0], DASH], None]          # the reference has no difference
     for (label, run), row_cells in zip(variants, cells[1:], strict=True):
         delta, low, high = difference(bootstrap, run, BASE_SEEDS[0])
         rows.append([label, *row_cells, f"{points(delta)} {interval(low, high)}"])
