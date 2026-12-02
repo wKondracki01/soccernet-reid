@@ -158,6 +158,9 @@ class Table:
     arraystretch: float | None = None
     tabcolsep: float | None = None   # local column padding in points
     width: str | None = None         # stretch the tabular to this width (tabular*), e.g. as wide as the note
+    # with a width, put all the extra width after the first column instead of spreading it between all columns,
+    # so that the columns of numbers stay close together and move away from the row names
+    stretch_after_first: bool = False
 
 
 _MULTICOLUMN = re.compile(r"^\\multicolumn\{(\d+)\}")
@@ -234,6 +237,16 @@ def render(table: Table) -> str:
             spacing.append(f"\\setlength{{\\tabcolsep}}{{{table.tabcolsep:g}pt}}")
         if table.width is None:
             begin, end = f"\\begin{{tabular}}{{{table.spec}}}", "\\end{tabular}"
+        elif table.stretch_after_first:
+            # the stretchable space sits only between the first and the second column and is switched off right
+            # after it; the padding around both columns stays as in a plain tabular
+            if len(table.spec) < 3 or table.spec[0] not in "lcr" or table.spec[1] not in "lcr":
+                raise ValueError(f"{table.name}: stretching after the first column needs two plain first columns")
+            first, second, rest = table.spec[0], table.spec[1], table.spec[2:]
+            begin = (f"\\begin{{tabular*}}{{{table.width}}}{{@{{\\hspace{{\\tabcolsep}}}}{first}"
+                     f"@{{\\extracolsep{{\\fill}}\\hspace{{2\\tabcolsep}}}}{second}"
+                     f"@{{\\extracolsep{{0pt}}\\hspace{{2\\tabcolsep}}}}{rest}}}")
+            end = "\\end{tabular*}"
         else:
             # the extra width goes between the columns; the outer padding stays as in a plain tabular
             begin = (f"\\begin{{tabular*}}{{{table.width}}}"
@@ -691,6 +704,41 @@ def loss_results_tables(runs_dir: Path, bootstrap: dict[str, dict]) -> list[Tabl
     return [best, settings]
 
 
+# Space between the validation and the test columns of the table of the final configuration, as the author
+# set it in the thesis; the heading of the validation columns ends with the same space, so that it stays
+# centred over its own columns.
+SET_GAP = "@{\\hspace{2.5em}}"
+
+
+def final_table(runs_dir: Path, runs: tuple[str, ...] = FINAL_SEEDS) -> Table:
+    """The three trainings of the final configuration on the validation and the test set, without re-ranking.
+
+    Laid out as the author set it in the thesis: the columns of numbers stand close together, with all the
+    extra width between the row names and the numbers and a wider space between the two sets, and the last
+    row is "Odch. std." so that the name column stays narrow. The caption says that the table holds no
+    re-ranking, so that it needs no note, like the table of the three base trainings; the sample standard
+    deviation is stated in the thesis text and in chapter 4.
+    """
+    test = []
+    for run in runs:
+        evaluation = json.loads((runs_dir / run / "eval_test.json").read_text())
+        test.append(tuple(float(evaluation[metric]) for metric in METRICS))
+    valid = [scores(runs_dir, run) for run in runs]
+    rows: list[list[str] | None] = [
+        [f"Ziarno {run_config(runs_dir, run)['seed']}", *[pl(v) for v in v_row], *[pl(v) for v in t_row]]
+        for run, v_row, t_row in zip(runs, valid, test, strict=True)]
+    columns = [*zip(*valid, strict=True), *zip(*test, strict=True)]
+    rows += [None, ["Średnia", *[pl(statistics.mean(c)) for c in columns]],
+             ["Odch. std.", *[pl(statistics.stdev(c)) for c in columns]]]
+    return Table(
+        "wyniki-koncowa",
+        "Wyniki trzech treningów konfiguracji końcowej bez re-rankingu na zbiorze walidacyjnym i~testowym "
+        "(\\emph{ResNet-34}, strata trójkowa, PK-SA-BH, AUG-STRONG, 60 epok)", "lrrrr" + SET_GAP + "rrrr",
+        [["", f"\\multicolumn{{4}}{{c{SET_GAP}}}{{Zbiór walidacyjny}}", "\\multicolumn{4}{c}{Zbiór testowy}"],
+         ["Trening", *METRIC_HEADER, *METRIC_HEADER]], rows,
+        arraystretch=1.18, tabcolsep=5, width="0.97\\linewidth", stretch_after_first=True)
+
+
 # Rows of the re-ranking table, named as in section 4.6 of the thesis; the code names the query normalisation
 # dual_softmax and the combined variant both. The name of the method stays upright, as every name in the
 # cells of the other tables (ResNet, EfficientNet, VGG, Circle, ArcFace, ...); the thesis sets names in italics
@@ -824,30 +872,11 @@ def result_tables(runs: dict[str, dict], runs_dir: Path, bootstrap: dict[str, di
         "Wyniki trzech treningów konfiguracji bazowej na zbiorze walidacyjnym "
         "(\\emph{ResNet-34}, strata trójkowa, PK-SA-BH, AUG-MED, 60 epok)", BASE_SEEDS))
 
-    # final configuration on validation and test
-    test = []
-    for run in FINAL_SEEDS:
-        evaluation = json.loads((runs_dir / run / "eval_test.json").read_text())
-        test.append(tuple(float(evaluation[metric]) for metric in METRICS))
-    valid = [scores(runs_dir, run) for run in FINAL_SEEDS]
-    rows = [[f"Ziarno {run_config(runs_dir, run)['seed']}", *[pl(v) for v in v_row], *[pl(v) for v in t_row]]
-            for run, v_row, t_row in zip(FINAL_SEEDS, valid, test, strict=True)]
-    columns = [*zip(*valid, strict=True), *zip(*test, strict=True)]
-    rows += [None, ["Średnia", *[pl(statistics.mean(c)) for c in columns]],
-             ["Odchylenie standardowe", *[pl(statistics.stdev(c)) for c in columns]]]
-    # the caption says that the table holds no re-ranking, so that it needs no note, like the table of the
-    # three base trainings; the sample standard deviation is stated in the thesis text and in chapter 4
-    tables.append(Table(
-        "wyniki-koncowa",
-        "Wyniki trzech treningów konfiguracji końcowej bez re-rankingu na zbiorze walidacyjnym i~testowym "
-        "(\\emph{ResNet-34}, strata trójkowa, PK-SA-BH, AUG-STRONG, 60 epok)", "lrrrrrrrr",
-        [["", "\\multicolumn{4}{c}{Zbiór walidacyjny}", "\\multicolumn{4}{c}{Zbiór testowy}"],
-         ["Trening", *METRIC_HEADER, *METRIC_HEADER]], rows,
-        arraystretch=1.18, tabcolsep=2, width="0.97\\linewidth"))
-
+    tables.append(final_table(runs_dir))
     tables.append(reranking_table(runs_dir))
 
-    # embedding size
+    # embedding size; the row of 512 is the mean of the three trainings of the final configuration
+    valid = [scores(runs_dir, run) for run in FINAL_SEEDS]
     final_mean = tuple(statistics.mean(col) for col in zip(*valid, strict=True))
     by_size = [(64, scores(runs_dir, "G6_D64")), (128, scores(runs_dir, "G6_D128")), (256, scores(runs_dir, "G6_D256")),
                (512, final_mean), (1024, scores(runs_dir, "G6_D1024"))]

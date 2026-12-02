@@ -87,6 +87,41 @@ def test_a_table_with_a_width_is_stretched_between_its_columns() -> None:
     assert "\\end{tabular*}" in text and "\\begin{tabular}" not in text
 
 
+def test_a_table_can_put_all_extra_width_after_its_first_column() -> None:
+    script = _load_script()
+    table = script.Table("t", "Podpis", "lrr@{\\hspace{1em}}r", [["a", "b", "c", "d"]], [["x", "1", "2", "3"]],
+                         width="0.97\\linewidth", stretch_after_first=True)
+    text = script.render(table)
+    # the space stretches only between the first two columns and is switched off right after them
+    assert ("\\begin{tabular*}{0.97\\linewidth}{@{\\hspace{\\tabcolsep}}l@{\\extracolsep{\\fill}\\hspace{2\\tabcolsep}}"
+            "r@{\\extracolsep{0pt}\\hspace{2\\tabcolsep}}r@{\\hspace{1em}}r}") in text
+    with pytest.raises(ValueError):
+        script.render(script.Table("t", "Podpis", "p{2cm}rr", [["a", "b", "c"]], [["x", "1", "2"]],
+                                   width="0.97\\linewidth", stretch_after_first=True))
+
+
+def test_final_table_keeps_the_layout_the_author_set(tmp_path) -> None:
+    script = _load_script()
+    for seed, run in enumerate(("A", "B", "C")):
+        _write_run(tmp_path, run, CONFIG.replace("seed: 0", f"seed: {seed}"))
+        base = 0.80 + 0.001 * seed
+        for file_name, value in (("eval_valid.json", base), ("eval_test.json", base - 0.007)):
+            (tmp_path / run / file_name).write_text(json.dumps(
+                {"epoch": 59, "mAP": value, "rank-1": value - 0.05, "rank-5": 0.94, "rank-10": 0.98}))
+    table = script.final_table(tmp_path, ("A", "B", "C"))
+    text = script.render(table)
+    # the columns of numbers stay together, with the extra width after the row names and a wider space
+    # between the validation and the test set, under which the heading of the validation set ends too
+    assert table.stretch_after_first and table.tabcolsep == 5 and table.spec == "lrrrr@{\\hspace{2.5em}}rrrr"
+    assert table.header[0][1] == "\\multicolumn{4}{c@{\\hspace{2.5em}}}{Zbiór walidacyjny}"
+    # the short name of the last row keeps the first column narrow
+    assert [row[0] for row in table.rows if row is not None] == ["Ziarno 0", "Ziarno 1", "Ziarno 2",
+                                                                 "Średnia", "Odch. std."]
+    assert table.rows[1][1:] == ["0,8010", "0,7510", "0,9400", "0,9800", "0,7940", "0,7440", "0,9400", "0,9800"]
+    assert not table.notes and "bez re-rankingu" in table.caption
+    assert text.count("\\hline") == 4
+
+
 def test_long_table_repeats_its_header() -> None:
     script = _load_script()
     text = script.render(script.Table("t", "Podpis", "lr", [["a", "b"]], [["x", "1"]], long=True))
