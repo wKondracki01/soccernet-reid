@@ -276,8 +276,9 @@ def test_reranking_table_has_a_bold_block_per_set_and_the_deviation_of_map_only(
     assert [row[-1] for row in rows] == ["--", "+0,30", "+1,00", "+2,00"] * 2
     # padded and captioned as the other result tables of chapter 5
     assert table.tabcolsep == 3 and table.caption.endswith(" " + script.FINAL_SETUP)
-    # the note says what the cells hold; how the parameters were chosen is in the text right above the table
-    assert "a~dla mAP także odchylenie standardowe z~próby" in table.notes
+    # the note says what the cells hold, and that the three trainings differ in their seeds, so that the reader
+    # knows what the deviation of mAP measures; how the parameters were chosen is in the text right above the table
+    assert "z~trzech treningów o~różnych ziarnach, a~dla mAP także odchylenie standardowe z~próby" in table.notes
     assert "Zysk mAP liczono względem wyszukiwania bez re-rankingu" in table.notes and "Parametry" not in table.notes
 
 

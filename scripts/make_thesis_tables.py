@@ -788,7 +788,7 @@ def reranking_table(runs_dir: Path, runs: tuple[str, ...] = FINAL_SEEDS) -> Tabl
         "wyniki-reranking",
         "Wyniki re-rankingu dla konfiguracji końcowej na zbiorze walidacyjnym i~testowym " + FINAL_SETUP,
         "lrrrrr", [["Wariant", *METRIC_HEADER, "Zysk mAP [p.p.]"]], rows,
-        notes="Podano średnie z~trzech treningów, a~dla mAP także odchylenie standardowe z~próby. "
+        notes="Podano średnie z~trzech treningów o~różnych ziarnach, a~dla mAP także odchylenie standardowe z~próby. "
               "Zysk mAP liczono względem wyszukiwania bez re-rankingu na tym samym zbiorze.",
         arraystretch=1.18, tabcolsep=3, width="0.97\\linewidth")
 
