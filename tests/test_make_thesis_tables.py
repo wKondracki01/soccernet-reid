@@ -242,7 +242,7 @@ def test_computational_cost_keeps_family_order_and_code_mapping() -> None:
     script.render(table)
 
 
-def test_reranking_table_has_a_bold_block_per_set_and_the_gain_over_two_header_lines(tmp_path) -> None:
+def test_reranking_table_has_a_bold_block_per_set_and_the_deviation_of_map_only(tmp_path) -> None:
     script = _load_script()
 
     def result(m: float) -> dict:
@@ -257,19 +257,28 @@ def test_reranking_table_has_a_bold_block_per_set_and_the_gain_over_two_header_l
             (tmp_path / run / file_name).write_text(json.dumps({"baseline": result(base), key: methods}))
     table = script.reranking_table(tmp_path, ("A", "B", "C"))
     text = script.render(table)
-    # "Zysk mAP [p.p.]", as the author named the column, over two lines, so that the table fits the text
-    assert table.header == [["", "", "", "", "", "Zysk mAP"], ["Wariant", "mAP", "Rank-1", "Rank-5", "Rank-10", "[p.p.]"]]
+    body = text.split("\\begin{tabular*}")[1].split("\\end{tabular*}")[0]
+    # "Zysk mAP [p.p.]", as the author named the column, on one line, as the difference columns of the tables
+    # of the loss settings and the stage-5 variants
+    assert table.header == [["Wariant", "mAP", "Rank-1", "Rank-5", "Rank-10", "Zysk mAP [p.p.]"]]
     # each set opens its block in bold, as the stage headings of the appendix table
     assert "\\multicolumn{6}{l}{\\textbf{Zbiór walidacyjny}} \\\\" in text
     assert "\\multicolumn{6}{l}{\\textbf{Zbiór testowy}} \\\\" in text
     rows = [row for row in table.rows if row is not None and not row[0].startswith("\\multicolumn")]
     # the variants are named as in section 4.6, upright like every name in the cells of the other tables
     assert [row[0] for row in rows] == [label for label, _ in script.RERANKING_METHODS] * 2
-    assert rows[1][0] == "Metoda k-reciprocal" and "\\emph" not in text.split("\\end{tabular*}")[0]
+    assert rows[1][0] == "Metoda k-reciprocal" and "\\emph" not in body
+    # only mAP, the main measure, carries the sample standard deviation, so that the gain column is named on
+    # one line and the columns of mAP and Rank-1 stand apart
+    assert rows[0][1:3] == ["0,8010\\,$\\pm$\\,0,0010", "0,7510"] and body.count("\\pm") == len(rows)
     # the gain in mean mAP over retrieval without re-ranking; the row without re-ranking is the reference, so
     # its cell does not apply and holds a dash, as in the tables of chapters 3 and 4
     assert [row[-1] for row in rows] == ["--", "+0,30", "+1,00", "+2,00"] * 2
-    assert "Zysk mAP liczono względem wyszukiwania bez re-rankingu" in table.notes
+    # padded and captioned as the other result tables of chapter 5
+    assert table.tabcolsep == 3 and table.caption.endswith(" " + script.FINAL_SETUP)
+    # the note says what the cells hold; how the parameters were chosen is in the text right above the table
+    assert "a~dla mAP także odchylenie standardowe z~próby" in table.notes
+    assert "Zysk mAP liczono względem wyszukiwania bez re-rankingu" in table.notes and "Parametry" not in table.notes
 
 
 def test_cost_grid_has_four_number_columns_of_one_width() -> None:

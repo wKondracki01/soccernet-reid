@@ -709,6 +709,10 @@ def loss_results_tables(runs_dir: Path, bootstrap: dict[str, dict]) -> list[Tabl
 # centred over its own columns.
 SET_GAP = "@{\\hspace{2.5em}}"
 
+# The setup of the final configuration, given in the captions of both of its tables, as the other result tables
+# of chapter 5 give theirs.
+FINAL_SETUP = "(\\emph{ResNet-34}, strata trójkowa, PK-SA-BH, AUG-STRONG, 60 epok)"
+
 
 def final_table(runs_dir: Path, runs: tuple[str, ...] = FINAL_SEEDS) -> Table:
     """The three trainings of the final configuration on the validation and the test set, without re-ranking.
@@ -733,7 +737,7 @@ def final_table(runs_dir: Path, runs: tuple[str, ...] = FINAL_SEEDS) -> Table:
     return Table(
         "wyniki-koncowa",
         "Wyniki trzech treningów konfiguracji końcowej bez re-rankingu na zbiorze walidacyjnym i~testowym "
-        "(\\emph{ResNet-34}, strata trójkowa, PK-SA-BH, AUG-STRONG, 60 epok)", "lrrrr" + SET_GAP + "rrrr",
+        + FINAL_SETUP, "lrrrr" + SET_GAP + "rrrr",
         [["", f"\\multicolumn{{4}}{{c{SET_GAP}}}{{Zbiór walidacyjny}}", "\\multicolumn{4}{c}{Zbiór testowy}"],
          ["Trening", *METRIC_HEADER, *METRIC_HEADER]], rows,
         arraystretch=1.18, tabcolsep=5, width="0.97\\linewidth", stretch_after_first=True)
@@ -750,11 +754,15 @@ RERANKING_METHODS = (("Bez re-rankingu", None), ("Metoda k-reciprocal", "k_recip
 def reranking_table(runs_dir: Path, runs: tuple[str, ...] = FINAL_SEEDS) -> Table:
     """Re-ranking of the final configuration, the mean over its trainings, with one block per set.
 
-    Each block opens with the name of its set in bold, as the stage headings of the appendix table. mAP and
-    Rank-1 carry the sample standard deviation, the best mean of every column of a block is bold, and the last
-    column is the gain in mean mAP over retrieval without re-ranking on the same set, computed from the full
-    values. The name of that column stands over two header lines, so that the column is no wider than its
-    numbers and the table fits the width of the text.
+    Laid out as the author set it in the thesis. Each block opens with the name of its set in bold, as the
+    stage headings of the appendix table. Only mAP, the main measure of the thesis, carries the sample standard
+    deviation; with a deviation also at Rank-1 the name of the gain column did not fit on one line and the
+    columns of mAP and Rank-1 stood too close together. The best mean of every column of a block is bold, and
+    the last column is the gain in mean mAP over retrieval without re-ranking on the same set, computed from
+    the full values and named on one line, as the difference columns of the tables of the loss settings and
+    the stage-5 variants. The columns are padded by 3 pt, as in those tables. The caption gives the setup, as
+    the table of the three trainings does. The note leaves out how the parameters were chosen, because the
+    text right above the table says it.
     """
     rows: list[list[str] | None] = []
     for heading, file_name, key in (("Zbiór walidacyjny", "rerank_valid.json", "best"),
@@ -773,18 +781,16 @@ def reranking_table(runs_dir: Path, runs: tuple[str, ...] = FINAL_SEEDS) -> Tabl
         baseline = means[0][0]
         for (label, method), mean, sd, cells in zip(RERANKING_METHODS, means, deviations, metric_cells(means),
                                                     strict=True):
-            cells[0] += rf"\,$\pm$\,{pl(sd[0])}"
-            cells[1] += rf"\,$\pm$\,{pl(sd[1])}"
+            cells[0] += rf"\,$\pm$\,{pl(sd[0])}"                              # mAP only
             gain = DASH if method is None else points(mean[0] - baseline)       # the reference has no gain
             rows.append([label, *cells, gain])
     return Table(
-        "wyniki-reranking", "Wyniki re-rankingu dla konfiguracji końcowej na zbiorze walidacyjnym i~testowym",
-        "lrrrrr", [["", "", "", "", "", "Zysk mAP"], ["Wariant", *METRIC_HEADER, "[p.p.]"]], rows,
-        notes="Podano średnie z~trzech treningów, a~dla mAP i~Rank-1 także odchylenie standardowe z~próby. "
-              "Zysk mAP liczono względem wyszukiwania bez re-rankingu na tym samym zbiorze. "
-              "Parametry dobrano osobno dla każdego modelu na zbiorze walidacyjnym i~zastosowano bez zmian "
-              "na zbiorze testowym.",
-        arraystretch=1.18, tabcolsep=2, width="0.97\\linewidth")
+        "wyniki-reranking",
+        "Wyniki re-rankingu dla konfiguracji końcowej na zbiorze walidacyjnym i~testowym " + FINAL_SETUP,
+        "lrrrrr", [["Wariant", *METRIC_HEADER, "Zysk mAP [p.p.]"]], rows,
+        notes="Podano średnie z~trzech treningów, a~dla mAP także odchylenie standardowe z~próby. "
+              "Zysk mAP liczono względem wyszukiwania bez re-rankingu na tym samym zbiorze.",
+        arraystretch=1.18, tabcolsep=3, width="0.97\\linewidth")
 
 
 def result_tables(runs: dict[str, dict], runs_dir: Path, bootstrap: dict[str, dict], speed: dict,
