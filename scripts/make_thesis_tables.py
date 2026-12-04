@@ -889,10 +889,13 @@ def result_tables(runs: dict[str, dict], runs_dir: Path, bootstrap: dict[str, di
     cells = metric_cells([v for _, v in by_size])
     tables.append(Table(
         "wyniki-wymiar",
-        "Wynik konfiguracji końcowej na zbiorze walidacyjnym w~zależności od wymiaru wektora cech "
-        "(wiersz dla wymiaru 512 jest średnią z~trzech treningów, pozostałe pochodzą z~jednego treningu)",
+        "Wyniki konfiguracji końcowej na zbiorze walidacyjnym w~zależności od wymiaru wektora cech " + FINAL_SETUP,
         "rrrrr", [["Wymiar wektora cech", *METRIC_HEADER]],
-        [[num(size), *c] for (size, _), c in zip(by_size, cells, strict=True)]))
+        [[str(size), *c] for (size, _), c in zip(by_size, cells, strict=True)],
+        notes="Dla wymiaru 512 podano średnie z~trzech treningów konfiguracji końcowej zestawionych "
+              "w~tabeli~\\ref{tab:wyniki-koncowa}. Każdy z~pozostałych wymiarów sprawdzono "
+              "w~jednym treningu z~ziarnem~0.",
+        arraystretch=1.18, tabcolsep=4.5, width="0.97\\linewidth"))
 
     # the challenge leaderboard next to the final configuration; a different split, so only for orientation
     test_files = [json.loads((runs_dir / run / "rerank_test.json").read_text()) for run in FINAL_SEEDS]
