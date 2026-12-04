@@ -61,6 +61,14 @@ def test_curve_returns_epochs_and_map(runs) -> None:
     assert _load_script().curve(runs["G4_EB1"]) == ([5, 10, 15], [0.70, 0.78, 0.77])
 
 
+def test_validation_curve_keeps_actual_evaluation_epochs_of_interrupted_run(tmp_path) -> None:
+    log = tmp_path / "stdout.log"
+    log.write_text("Epoch 4: train_loss=0.4\n  Eval: mAP=0.41 R-1=0.27\n"
+                   "Epoch 9: train_loss=0.3\nEpoch 14: train_loss=0.3\n"
+                   "  Eval: mAP=0.23 R-1=0.09\n  epoch 15 step    50 | loss 0.3000\n")
+    assert _load_script().validation_curve_from_log(log) == ([5, 15], [0.41, 0.23])
+
+
 def test_ladder_ends_with_the_mean_of_the_final_seeds(runs, tmp_path) -> None:
     script = _load_script()
     steps = script.ladder_steps(runs, tmp_path)          # no re-ranking files yet

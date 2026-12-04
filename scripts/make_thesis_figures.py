@@ -5,6 +5,7 @@ Inputs (all written by earlier steps, nothing is trained or evaluated here)
     outputs/_g/ZERO_LOSS_BY_EPOCH.json   scripts/zero_loss_by_epoch.py (only for ``curves``)
     outputs/_g/speed.json      scripts/benchmark_speed.py (only for ``cost``)
     outputs/runs/RUN/rerank_valid.json   scripts/eval_rerank.py (only for ``ladder``)
+    outputs/runs/G6_SCRATCH/stdout.log   validation of the interrupted run (only for ``inicjalizacja``)
 
 Figures (``--only`` picks a subset; each is saved as .pdf and .png)
     ladder      validation mAP after each step from the starting point to the final model
@@ -16,6 +17,7 @@ Figures (``--only`` picks a subset; each is saved as .pdf and .png)
                 of stage 1, the eight feature extractors of stage 4 with their training loss, and four
                 variants of stage 5 against the base configuration
     dimension   validation mAP against the embedding size
+    inicjalizacja  validation mAP of pretrained and randomly initialised models
     cost        validation mAP against the inference time of the backbone
     augment     the four augmentation presets applied to the same training crops
     cmc         share of queries answered within the first k results, for three models
@@ -580,6 +582,51 @@ def draw_curves(runs: dict[str, dict], out_dir: Path) -> None:
     plt.close(fig)
 
 
+def validation_curve_from_log(path: Path) -> tuple[list[int], list[float]]:
+    """Read each evaluation with the one-based epoch it followed, including for interrupted runs."""
+    epochs, values = [], []
+    epoch = None
+    with path.open() as log:
+        for line in log:
+            if line.startswith("Epoch "):
+                epoch = int(line.split(":", 1)[0].split()[1]) + 1
+            elif line.lstrip().startswith("Eval: mAP="):
+                if epoch is None:
+                    raise ValueError(f"{path}: validation before the first completed epoch")
+                epochs.append(epoch)
+                values.append(float(line.split("mAP=", 1)[1].split()[0]))
+    if not epochs:
+        raise ValueError(f"{path}: no validation results")
+    return epochs, values
+
+
+def draw_initialisation(runs: dict[str, dict], runs_dir: Path, out_dir: Path) -> None:
+    import matplotlib.pyplot as plt
+
+    scratch = validation_curve_from_log(runs_dir / "G6_SCRATCH" / "stdout.log")
+    panels = [
+        ("Strata trójkowa, AUG-STRONG", curve(runs["G5_STRONG"]), scratch),
+        ("Circle, AUG-MED", curve(runs["G5_CIRCLE"]), curve(runs["G6_SCRATCH_CIRCLE"])),
+    ]
+    fig, axes = plt.subplots(1, 2, sharey=True, figsize=(0.97 * TEXT_WIDTH_IN, 2.5))
+    for ax, (title, pretrained, random) in zip(axes, panels, strict=True):
+        ax.plot(*pretrained, label="wagi ImageNet", **_measured(CURVE_1, len(pretrained[0])))
+        square = {**_measured(CURVE_2, len(random[0])), "marker": "s"}
+        ax.plot(*random, label="wagi losowe", **square)
+        _curve_style(ax, ylabel="mAP" if ax is axes[0] else None, title=title)
+        ax.set_xticks([5, 10, 20, 30, 40, 50, 60])
+        ax.set_xlim(3, 62)
+        _comma_axis(ax, step=0.1)
+    axes[0].set_ylim(0.195, 0.845)
+    axes[0].annotate("ostatnia ocena", xy=(scratch[0][-1], scratch[1][-1]), xytext=(24, 0.29),
+                     fontsize=SIZE_NOTE, color=SLATE, arrowprops=dict(arrowstyle="-", color=RULE, lw=0.7))
+    fig.tight_layout(rect=(0, 0.13, 1, 1))
+    fig.legend(*axes[0].get_legend_handles_labels(), loc="lower center", ncol=2, frameon=False,
+               fontsize=SIZE_NOTE, labelcolor=SLATE)
+    _save(fig, out_dir, "krzywe_inicjalizacja")
+    plt.close(fig)
+
+
 def dimension_points(runs: dict[str, dict]) -> list[tuple[int, float, float, float]]:
     """(D, mAP, lowest, highest); D = 512 is the mean of the three final seeds with their range."""
     points = []
@@ -824,7 +871,7 @@ def draw_cmc(runs_dir: Path, catalog_path: Path, out_dir: Path, max_rank: int = 
     _save(fig, out_dir, "krzywe_cmc")
     plt.close(fig)
 
-FIGURES = ("ladder", "curves", "dimension", "cost", "augment", "cmc")
+FIGURES = ("ladder", "curves", "dimension", "inicjalizacja", "cost", "augment", "cmc")
 
 
 def main() -> int:
@@ -851,6 +898,8 @@ def main() -> int:
         draw_curves(with_zero_loss(runs, zero_loss), args.out)
     if "dimension" in args.only:
         draw_dimension(runs, args.out)
+    if "inicjalizacja" in args.only:
+        draw_initialisation(runs, args.runs, args.out)
     if "cost" in args.only:
         if not args.speed.exists():
             raise SystemExit(f"{args.speed} is missing: run scripts/benchmark_speed.py first")
