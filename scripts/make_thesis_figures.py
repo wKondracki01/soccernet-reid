@@ -689,14 +689,16 @@ def draw_dimension(runs: dict[str, dict], out_dir: Path) -> None:
     pts = dimension_points(runs)
     xs = list(range(len(pts)))
     ys = [p[1] for p in pts]
-    width = 0.7 * TEXT_WIDTH_IN                  # printed at 0.7 of the text width
+    width = 0.75 * TEXT_WIDTH_IN                 # printed at 0.75 of the text width, as the author set it
     fig, ax = plt.subplots(figsize=(width, 0.62 * width))
     _curve_style(ax, xlabel="wymiar wektora cech", ylabel="mAP")
+    seed_range = None
     for x, (_, mean, low, high) in zip(xs, pts, strict=True):
         if high > low:     # the range of the three seeds of D = 512: a vertical segment with short caps,
                            # strong enough to be seen in print, as the text and the caption point to it
-            ax.errorbar([x], [mean], yerr=[[mean - low], [high - mean]], fmt="none", ecolor=CURVE_1,
-                        elinewidth=1.1, capsize=3, capthick=1.1, alpha=0.8, zorder=1)
+            seed_range = ax.errorbar([x], [mean], yerr=[[mean - low], [high - mean]], fmt="none",
+                                     ecolor=CURVE_1, elinewidth=1.1, capsize=3, capthick=1.1, alpha=0.8,
+                                     zorder=1)
     ax.plot(xs, ys, **_measured(CURVE_1, len(xs)))
     for x, (_, mean, _, high) in zip(xs, pts, strict=True):   # above the top of the seed range
         ax.annotate(pl(mean), (x, high), textcoords="offset points", xytext=(0, 6), ha="center",
@@ -707,6 +709,10 @@ def draw_dimension(runs: dict[str, dict], out_dir: Path) -> None:
     ax.set_ylim(0.79, 0.83)
     _comma_axis(ax, step=0.01)
     fig.tight_layout()
+    # the segment is named under the plot in the words of the legend of the final configuration figure,
+    # so that it is not taken for a confidence interval, which the text gives for many differences
+    if seed_range is not None:
+        _legend_below(fig, [], extra=[(seed_range, "zakres trzech treningów")])
     _save(fig, out_dir, "wymiar_embeddingu")
     plt.close(fig)
 
