@@ -931,13 +931,14 @@ def result_tables(runs: dict[str, dict], runs_dir: Path, bootstrap: dict[str, di
         "wyniki-wymiar",
         # only the row of 512 is the final configuration, so the caption names the results, not the configuration
         "Wyniki uzyskane na zbiorze walidacyjnym w~zależności od wymiaru wektora cech " + FINAL_SETUP,
-        "rrrrrr", [["Wymiar wektora cech", *METRIC_HEADER, "$D_{\\mathrm{ef}}$"]],
+        # the sizes are centred, as the numbers in the first column of the table of class availability in chapter 3;
+        # the vectors of these models are normalised by the projection head, so the note does not repeat it
+        "crrrrr", [["Wymiar wektora cech", *METRIC_HEADER, "$D_{\\mathrm{ef}}$"]],
         [[str(size), *c, pl(spread[size], 1)] for (size, _), c in zip(by_size, cells, strict=True)],
         notes="Dla wymiaru 512 podano średnie z~trzech treningów konfiguracji końcowej zestawionych "
               "w~tabeli~\\ref{tab:wyniki-koncowa}. Każdy z~pozostałych wymiarów sprawdzono "
               "w~jednym treningu z~ziarnem~0. Wymiarowość efektywną $D_{\\mathrm{ef}}$ obliczono dla wszystkich "
-              "wycinków walidacyjnych na podstawie wektorów cech po normalizacji L2, uzyskanych z~najlepszego "
-              "zapisu modelu z~każdego treningu.",
+              "wycinków walidacyjnych na podstawie wektorów cech wybranych modeli.",
         arraystretch=1.18, tabcolsep=4.5, width="0.97\\linewidth"))
 
     # the challenge leaderboard next to the final configuration; a different split, so only for orientation
