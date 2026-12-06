@@ -169,6 +169,47 @@ def test_extractor_columns_cover_stage_4_with_at_most_three_series_per_panel() -
             assert label.endswith(" + fc") == (not run.endswith("_CONV"))
 
 
+def _initialisation_inputs(runs: dict[str, dict], tmp_path: Path) -> dict[str, dict]:
+    """The runs of the initialisation figure: Circle from the reviews, the stopped run from its log."""
+    runs["G5_CIRCLE"] = _run(0.80, [0.73, 0.78, 0.80])
+    runs["G6_SCRATCH_CIRCLE"] = _run(0.79, [0.55, 0.67, 0.79])
+    (tmp_path / "G6_SCRATCH").mkdir()
+    (tmp_path / "G6_SCRATCH" / "stdout.log").write_text(
+        "Epoch 4: train_loss=0.39\n  Eval: mAP=0.4127 R-1=0.27\nEpoch 9: train_loss=0.31\n  Eval: mAP=0.4514 R-1=0.32\n"
+        "Epoch 14: train_loss=0.30\n  Eval: mAP=0.2325 R-1=0.09\n")
+    return {name: {"distance_by_epoch": values} for name, values in {
+        "G5_STRONG": [1.46, 1.45], "G6_SCRATCH": [1.45, 0.0001], "G5_CIRCLE": [1.45, 1.17],
+        "G6_SCRATCH_CIRCLE": [1.44, 1.07]}.items()}
+
+
+def test_initialisation_series_takes_the_stopped_run_and_its_best_epoch_from_its_log(runs, tmp_path) -> None:
+    script = _load_script()
+    _initialisation_inputs(runs, tmp_path)
+    (triplet, (pretrained, random)), (circle, _) = script.initialisation_series(runs, tmp_path)
+    assert (triplet, circle) == ("Strata trójkowa, AUG-STRONG", "Circle, AUG-MED")
+    assert (pretrained["name"], pretrained["best"]) == ("G5_STRONG", 5)
+    # the kept checkpoint of the stopped run is the one with the highest mAP, after the 10th epoch
+    assert random == {"name": "G6_SCRATCH", "epochs": [5, 10, 15], "mAP": [0.4127, 0.4514, 0.2325], "best": 10}
+
+
+def test_initialisation_figure_is_saved(runs, tmp_path) -> None:
+    pytest.importorskip("matplotlib")
+    import matplotlib
+
+    matplotlib.use("Agg")
+    script = _load_script()
+    distance = _initialisation_inputs(runs, tmp_path)
+    script.draw_initialisation(runs, tmp_path, distance, tmp_path / "out")
+    assert sorted(p.name for p in (tmp_path / "out").iterdir()) == ["krzywe_inicjalizacja.pdf",
+                                                                     "krzywe_inicjalizacja.png"]
+
+
+def test_legend_samples_take_the_marker_of_each_series() -> None:
+    pytest.importorskip("matplotlib")
+    handles, labels = _load_script()._legend_items([("#000000", "A"), ("#ff0000", "B")], markers=("o", "s"))
+    assert [h.get_marker() for h in handles] == ["o", "s"] and labels == ["A", "B"]
+
+
 def test_dimension_points_are_sorted_and_512_carries_the_seed_range(runs) -> None:
     pts = _load_script().dimension_points(runs)
     assert [p[0] for p in pts] == [64, 128, 256, 512, 1024]

@@ -6,6 +6,7 @@ Inputs (all written by earlier steps, nothing is trained or evaluated here)
     outputs/_g/speed.json      scripts/benchmark_speed.py (only for ``cost``)
     outputs/runs/RUN/rerank_valid.json   scripts/eval_rerank.py (only for ``ladder``)
     outputs/runs/G6_SCRATCH/stdout.log   validation of the interrupted run (only for ``inicjalizacja``)
+    outputs/_g/BATCH_DISTANCE_BY_EPOCH.json   scripts/batch_distance_by_epoch.py (only for ``inicjalizacja``)
 
 Figures (``--only`` picks a subset; each is saved as .pdf and .png)
     ladder      validation mAP after each step from the starting point to the final model
@@ -16,8 +17,9 @@ Figures (``--only`` picks a subset; each is saved as .pdf and .png)
                 the two cross-entropy reference runs with their training loss, the sampling variants
                 of stage 1, the eight feature extractors of stage 4 with their training loss, and four
                 variants of stage 5 against the base configuration
-    dimension   validation mAP against the embedding size
-    inicjalizacja  validation mAP of pretrained and randomly initialised models
+    dimension   validation mAP against the embedding size, with the range of the three final seeds
+    inicjalizacja  validation mAP of pretrained and randomly initialised models, and under it the mean
+                distance between the embeddings of a training batch in every epoch
     cost        validation mAP against the inference time of the backbone
     augment     the four augmentation presets applied to the same training crops
     cmc         share of queries answered within the first k results, for three models
@@ -246,12 +248,16 @@ def _curve_line(ax, run: dict, colour: str, from_epoch: int = 0, mark_best: bool
     return x, y
 
 
-def _legend_items(entries: list[tuple[str, str]], best: bool = False, extra: list | None = None):
-    """Handles and labels of the series; ``best`` adds the open circle of the selected model and
-    ``extra`` holds further (handle, label) pairs."""
+def _legend_items(entries: list[tuple[str, str]], best: bool = False, extra: list | None = None,
+                  markers: tuple[str, ...] | None = None):
+    """Handles and labels of the series; ``best`` adds the open circle of the selected model,
+    ``extra`` holds further (handle, label) pairs and ``markers`` the marker of each series when not
+    all of them are circles."""
     from matplotlib.lines import Line2D
 
-    handles = [Line2D([0], [0], **_measured(colour, 1)) for colour, _ in entries]
+    markers = markers or ("o",) * len(entries)
+    handles = [Line2D([0], [0], **{**_measured(colour, 1), "marker": marker})
+               for (colour, _), marker in zip(entries, markers, strict=True)]
     labels = [label for _, label in entries]
     if best:
         handles.append(Line2D([0], [0], markeredgecolor=SLATE, **_best_ring(_measured(SLATE, 1)["markersize"])))
@@ -326,17 +332,19 @@ def _band_handler():
 
 
 def _legend_below(fig, entries: list[tuple[str, str]], best: bool = False, extra: list | None = None,
-                  ncol: int | None = None, solid: float | None = None, inline: list | None = None) -> None:
+                  ncol: int | None = None, solid: float | None = None, inline: list | None = None,
+                  markers: tuple[str, ...] | None = None) -> None:
     """Legend centred under the axes: the series in one row (or ``ncol`` columns), followed in the same
     row by any ``inline`` (handle, label) pairs, and in a second row the open circle of the selected
     model and any ``extra`` (handle, label) pairs. With ``solid`` (a line width) each series shows,
-    under its usual sample, the continuous line it has in another panel. Drawn after tight_layout, so
-    that it never covers a line."""
+    under its usual sample, the continuous line it has in another panel; ``markers`` gives the marker
+    of each series when not all of them are circles. Drawn after tight_layout, so that it never covers
+    a line."""
     from matplotlib.lines import Line2D
 
     rows = []
     if entries:
-        handles, labels = _legend_items(entries)
+        handles, labels = _legend_items(entries, markers=markers)
         if solid:
             handles = [(h, Line2D([0], [0], color=colour, linewidth=solid))
                        for h, (colour, _) in zip(handles, entries, strict=True)]
@@ -600,29 +608,66 @@ def validation_curve_from_log(path: Path) -> tuple[list[int], list[float]]:
     return epochs, values
 
 
-def draw_initialisation(runs: dict[str, dict], runs_dir: Path, out_dir: Path) -> None:
+# The columns of the initialisation figure: the panel title, the run with ImageNet weights and the same
+# run from random weights. G6_SCRATCH was stopped early and has no review entry.
+INITIALISATION_PAIRS = (("Strata trójkowa, AUG-STRONG", "G5_STRONG", "G6_SCRATCH"),
+                        ("Circle, AUG-MED", "G5_CIRCLE", "G6_SCRATCH_CIRCLE"))
+STOPPED_RUN = "G6_SCRATCH"
+BATCH_DISTANCE_FILE = "BATCH_DISTANCE_BY_EPOCH.json"     # written by scripts/batch_distance_by_epoch.py
+
+
+def initialisation_series(runs: dict[str, dict], runs_dir: Path) -> list[tuple[str, list[dict]]]:
+    """Each column of the initialisation figure: its title and, for the run with ImageNet weights and
+    the run from random weights, the validation mAP after every evaluated epoch and the epoch of the
+    selected model. The stopped run is read from its training log, and its selected model is the one
+    with the highest mAP, from which its checkpoint was kept."""
+    columns = []
+    for title, *names in INITIALISATION_PAIRS:
+        series = []
+        for name in names:
+            if name == STOPPED_RUN:
+                epochs, values = validation_curve_from_log(runs_dir / name / "stdout.log")
+                best = epochs[values.index(max(values))]
+            else:
+                epochs, values = curve(runs[name])
+                best = int(runs[name]["best"][0])
+            series.append({"name": name, "epochs": list(epochs), "mAP": list(values), "best": best})
+        columns.append((title, series))
+    return columns
+
+
+def draw_initialisation(runs: dict[str, dict], runs_dir: Path, distance: dict[str, dict], out_dir: Path) -> None:
+    """Top row: validation mAP with the selected model ringed. Bottom row: the mean distance between the
+    L2-normalised embeddings of the crops of a training batch, averaged over every complete epoch
+    (``distance`` as written by scripts/batch_distance_by_epoch.py)."""
     import matplotlib.pyplot as plt
 
-    scratch = validation_curve_from_log(runs_dir / "G6_SCRATCH" / "stdout.log")
-    panels = [
-        ("Strata trójkowa, AUG-STRONG", curve(runs["G5_STRONG"]), scratch),
-        ("Circle, AUG-MED", curve(runs["G5_CIRCLE"]), curve(runs["G6_SCRATCH_CIRCLE"])),
-    ]
-    fig, axes = plt.subplots(1, 2, sharey=True, figsize=(0.97 * TEXT_WIDTH_IN, 2.5))
-    for ax, (title, pretrained, random) in zip(axes, panels, strict=True):
-        ax.plot(*pretrained, label="wagi ImageNet", **_measured(CURVE_1, len(pretrained[0])))
-        square = {**_measured(CURVE_2, len(random[0])), "marker": "s"}
-        ax.plot(*random, label="wagi losowe", **square)
-        _curve_style(ax, ylabel="mAP" if ax is axes[0] else None, title=title)
-        ax.set_xticks([5, 10, 20, 30, 40, 50, 60])
-        ax.set_xlim(3, 62)
-        _comma_axis(ax, step=0.1)
-    axes[0].set_ylim(0.195, 0.845)
-    axes[0].annotate("ostatnia ocena", xy=(scratch[0][-1], scratch[1][-1]), xytext=(24, 0.29),
-                     fontsize=SIZE_NOTE, color=SLATE, arrowprops=dict(arrowstyle="-", color=RULE, lw=0.7))
-    fig.tight_layout(rect=(0, 0.13, 1, 1))
-    fig.legend(*axes[0].get_legend_handles_labels(), loc="lower center", ncol=2, frameon=False,
-               fontsize=SIZE_NOTE, labelcolor=SLATE)
+    columns = initialisation_series(runs, runs_dir)
+    fig, axes = plt.subplots(2, 2, sharex=True, sharey="row", figsize=(0.97 * TEXT_WIDTH_IN, 4.4))
+    for column, (title, series) in enumerate(columns):
+        top, bottom = axes[0, column], axes[1, column]
+        for run, colour, marker in zip(series, (CURVE_1, CURVE_2), ("o", "s"), strict=True):
+            style = {**_measured(colour, len(run["epochs"])), "marker": marker}
+            top.plot(run["epochs"], run["mAP"], **style)
+            i = run["epochs"].index(run["best"])
+            top.plot([run["epochs"][i]], [run["mAP"][i]], markeredgecolor=colour, zorder=4,
+                     **_best_ring(style["markersize"]))
+            values = distance[run["name"]]["distance_by_epoch"]
+            bottom.plot(range(1, len(values) + 1), values, color=colour, linewidth=1.0, solid_capstyle="round")
+        _curve_style(top, xlabel="", ylabel="mAP" if column == 0 else None, title=title)
+        _curve_style(bottom, ylabel="odległość w partii" if column == 0 else None)
+        _comma_axis(top, step=0.1)
+        _comma_axis(bottom, digits=1, step=0.5)
+    axes[1, 0].set_xticks([5, 10, 20, 30, 40, 50, 60])
+    axes[1, 0].set_xlim(0, 62)
+    axes[0, 0].set_ylim(0.195, 0.845)
+    axes[1, 0].set_ylim(-0.03, 1.6)
+    stopped = columns[0][1][1]
+    axes[0, 0].annotate("ostatnia ocena", xy=(stopped["epochs"][-1], stopped["mAP"][-1]), xytext=(24, 0.29),
+                        fontsize=SIZE_NOTE, color=SLATE, arrowprops=dict(arrowstyle="-", color=RULE, lw=0.7))
+    fig.tight_layout()
+    _legend_below(fig, [(CURVE_1, "wagi ImageNet"), (CURVE_2, "wagi losowe")], best=True, solid=1.0,
+                  markers=("o", "s"))
     _save(fig, out_dir, "krzywe_inicjalizacja")
     plt.close(fig)
 
@@ -648,14 +693,17 @@ def draw_dimension(runs: dict[str, dict], out_dir: Path) -> None:
     fig, ax = plt.subplots(figsize=(width, 0.62 * width))
     _curve_style(ax, xlabel="wymiar wektora cech", ylabel="mAP")
     for x, (_, mean, low, high) in zip(xs, pts, strict=True):
-        if high > low:                           # the range of the three seeds of D = 512
-            ax.plot([x, x], [low, high], color=CURVE_1, linewidth=1.0, alpha=0.45, solid_capstyle="round")
+        if high > low:     # the range of the three seeds of D = 512: a vertical segment with short caps,
+                           # strong enough to be seen in print, as the text and the caption point to it
+            ax.errorbar([x], [mean], yerr=[[mean - low], [high - mean]], fmt="none", ecolor=CURVE_1,
+                        elinewidth=1.1, capsize=3, capthick=1.1, alpha=0.8, zorder=1)
     ax.plot(xs, ys, **_measured(CURVE_1, len(xs)))
     for x, (_, mean, _, high) in zip(xs, pts, strict=True):   # above the top of the seed range
         ax.annotate(pl(mean), (x, high), textcoords="offset points", xytext=(0, 6), ha="center",
                     fontsize=SIZE_NOTE, color=SLATE)
     ax.set_xticks(xs)
     ax.set_xticklabels([str(p[0]) for p in pts], fontsize=SIZE_NOTE, color=SLATE)
+    ax.set_xlim(-0.45, len(xs) - 0.55)           # the labels of the outer points clear of the axes
     ax.set_ylim(0.79, 0.83)
     _comma_axis(ax, step=0.01)
     fig.tight_layout()
@@ -899,7 +947,10 @@ def main() -> int:
     if "dimension" in args.only:
         draw_dimension(runs, args.out)
     if "inicjalizacja" in args.only:
-        draw_initialisation(runs, args.runs, args.out)
+        distance = args.reviews / BATCH_DISTANCE_FILE
+        if not distance.exists():
+            raise SystemExit(f"{distance} is missing: run scripts/batch_distance_by_epoch.py first")
+        draw_initialisation(runs, args.runs, json.loads(distance.read_text()), args.out)
     if "cost" in args.only:
         if not args.speed.exists():
             raise SystemExit(f"{args.speed} is missing: run scripts/benchmark_speed.py first")
