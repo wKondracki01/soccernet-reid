@@ -924,7 +924,8 @@ def result_tables(runs: dict[str, dict], runs_dir: Path, bootstrap: dict[str, di
     cells = metric_cells([v for _, v in by_size])
     tables.append(Table(
         "wyniki-wymiar",
-        "Wyniki konfiguracji końcowej na zbiorze walidacyjnym w~zależności od wymiaru wektora cech " + FINAL_SETUP,
+        # only the row of 512 is the final configuration, so the caption names the results, not the configuration
+        "Wyniki uzyskane na zbiorze walidacyjnym w~zależności od wymiaru wektora cech " + FINAL_SETUP,
         "rrrrr", [["Wymiar wektora cech", *METRIC_HEADER]],
         [[str(size), *c] for (size, _), c in zip(by_size, cells, strict=True)],
         notes="Dla wymiaru 512 podano średnie z~trzech treningów konfiguracji końcowej zestawionych "
