@@ -114,6 +114,21 @@ def points(delta: float, digits: int = 2) -> str:
     return ("$-$" if delta < 0 else "+") + text
 
 
+def shown(value: float, digits: int = 4) -> float:
+    """A score as the tables show it."""
+    return float(f"{value:.{digits}f}")
+
+
+def shown_difference(a: float, b: float) -> float:
+    """``a`` minus ``b`` from the values as the tables show them.
+
+    A difference from the full values may differ by 0.01 of a point from the difference a reader gets from
+    the four-decimal values in the table; the thesis gives every difference as the reader gets it, in its text
+    as in its tables (the author's choice).
+    """
+    return shown(a) - shown(b)
+
+
 def short(value: float) -> str:
     """A setting such as 0.5 or 80 without trailing zeros, for use inside math mode."""
     return pl(value, 2).rstrip("0").rstrip(",").replace(",", "{,}")
@@ -688,7 +703,8 @@ def loss_results_tables(runs_dir: Path, bootstrap: dict[str, dict]) -> list[Tabl
     ]
     rows: list[list[str] | None] = []
     for loss, first_label, first, second_label, second in pairs:
-        delta, low, high = difference(bootstrap, second, first)
+        _, low, high = difference(bootstrap, second, first)
+        delta = shown_difference(scores(runs_dir, second)[0], scores(runs_dir, first)[0])   # as the mAP column
         for k, (label, run) in enumerate(((first_label, first), (second_label, second))):
             cosine, dimension = embedding_geometry(runs_dir, run)
             rows.append([
@@ -768,7 +784,7 @@ def reranking_table(runs_dir: Path, runs: tuple[str, ...] = FINAL_SEEDS) -> Tabl
     deviation; with a deviation also at Rank-1 the name of the gain column did not fit on one line and the
     columns of mAP and Rank-1 stood too close together. The best mean of every column of a block is bold, and
     the last column is the gain in mean mAP over retrieval without re-ranking on the same set, computed from
-    the full values and named on one line, as the difference columns of the tables of the loss settings and
+    the means as the mAP column shows them and named on one line, as the difference columns of the tables of the loss settings and
     the stage-5 variants. The columns are padded by 3 pt, as in those tables. The caption gives the setup, as
     the table of the three trainings does. The note leaves out how the parameters were chosen, because the
     text right above the table says it.
@@ -791,7 +807,7 @@ def reranking_table(runs_dir: Path, runs: tuple[str, ...] = FINAL_SEEDS) -> Tabl
         for (label, method), mean, sd, cells in zip(RERANKING_METHODS, means, deviations, metric_cells(means),
                                                     strict=True):
             cells[0] += rf"\,$\pm$\,{pl(sd[0])}"                              # mAP only
-            gain = DASH if method is None else points(mean[0] - baseline)       # the reference has no gain
+            gain = DASH if method is None else points(shown_difference(mean[0], baseline))   # the reference has none
             rows.append([label, *cells, gain])
     return Table(
         "wyniki-reranking",
@@ -800,6 +816,37 @@ def reranking_table(runs_dir: Path, runs: tuple[str, ...] = FINAL_SEEDS) -> Tabl
         notes="Podano średnie z~trzech treningów o~różnych ziarnach, a~dla mAP także odchylenie standardowe z~próby. "
               "Zysk mAP liczono względem wyszukiwania bez re-rankingu na tym samym zbiorze.",
         arraystretch=1.18, tabcolsep=3, width="0.97\\linewidth")
+
+
+# The variants compared again in stage 5, all trained with seed 0 like the base they are compared with; the
+# entries of the first column start with a capital letter, as in the tables of chapters 3 and 4.
+VERIFIED_VARIANTS = (
+    ("Zestaw AUG-STRONG", "G5_STRONG"), ("Pamięć XBM", "G5_XBM"), ("Strata Circle", "G5_CIRCLE"),
+    ("Strata Multi-Similarity", "G5_MS"), ("Próbkowanie PK", "G5_PK"), ("Strata ArcFace", "G5_ARC_WD"),
+)
+
+
+def verification_table(runs_dir: Path, bootstrap: dict[str, dict]) -> Table:
+    """Stage 5: the base with seed 0, then each variant with its difference in mAP and the 95% interval of it."""
+    base = scores(runs_dir, BASE_SEEDS[0])
+    cells = metric_cells([base] + [scores(runs_dir, run) for _, run in VERIFIED_VARIANTS])
+    rows: list[list[str] | None] = [["Konfiguracja bazowa", *cells[0], DASH], None]   # the reference has none
+    for (label, run), row_cells in zip(VERIFIED_VARIANTS, cells[1:], strict=True):
+        _, low, high = difference(bootstrap, run, BASE_SEEDS[0])
+        delta = shown_difference(scores(runs_dir, run)[0], base[0])                     # as the mAP column
+        rows.append([label, *row_cells, f"{points(delta)} {interval(low, high)}"])
+    return Table(
+        "wyniki-weryfikacja",
+        "Wyniki ponownego porównania wybranych wariantów na zbiorze walidacyjnym (\\emph{ResNet-34}, 60 epok)",
+        "lrrrrr", [["Wariant", *METRIC_HEADER, "Różnica mAP [p.p.]"]], rows,
+        notes="Konfiguracja bazowa obejmowała stratę trójkową, PK-SA-BH i~AUG-MED. "
+              "Wszystkie treningi wykonano z~ziarnem~0. W~ostatniej kolumnie podano różnicę mAP względem "
+              "konfiguracji bazowej wraz z~95-procentowym przedziałem ufności. Warianty ze stratami "
+              "\\emph{Multi-Similarity} i~\\emph{Circle} uczono odpowiednio z~$\\lambda=0{,}5$ "
+              "i~$(m,\\gamma)=(0{,}4;\\,80)$, a~wariant ze stratą \\emph{ArcFace} z~próbkowaniem RAND "
+              "i~współczynnikiem regularyzacji wag równym $5\\cdot10^{-4}$.",
+        arraystretch=1.18, tabcolsep=3, width="0.97\\linewidth",
+    )
 
 
 def result_tables(runs: dict[str, dict], runs_dir: Path, bootstrap: dict[str, dict], speed: dict,
@@ -846,29 +893,8 @@ def result_tables(runs: dict[str, dict], runs_dir: Path, bootstrap: dict[str, di
     tables.append(backbone_results_table(runs_dir))
     tables.append(computational_cost_table(speed))
 
-    # stage 5: the base and selected variants, all trained with seed 0; the entries of the first column
-    # start with a capital letter, as in the tables of chapters 3 and 4
-    variants = [
-        ("Zestaw AUG-STRONG", "G5_STRONG"), ("Pamięć XBM", "G5_XBM"), ("Strata Circle", "G5_CIRCLE"),
-        ("Strata Multi-Similarity", "G5_MS"), ("Próbkowanie PK", "G5_PK"), ("Strata ArcFace", "G5_ARC_WD"),
-    ]
-    cells = metric_cells([scores(runs_dir, BASE_SEEDS[0])] + [scores(runs_dir, run) for _, run in variants])
-    rows = [["Konfiguracja bazowa", *cells[0], DASH], None]          # the reference has no difference
-    for (label, run), row_cells in zip(variants, cells[1:], strict=True):
-        delta, low, high = difference(bootstrap, run, BASE_SEEDS[0])
-        rows.append([label, *row_cells, f"{points(delta)} {interval(low, high)}"])
-    tables.append(Table(
-        "wyniki-weryfikacja",
-        "Wyniki ponownego porównania wybranych wariantów na zbiorze walidacyjnym (\\emph{ResNet-34}, 60 epok)",
-        "lrrrrr", [["Wariant", *METRIC_HEADER, "Różnica mAP [p.p.]"]], rows,
-        notes="Konfiguracja bazowa obejmowała stratę trójkową, PK-SA-BH i~AUG-MED. "
-              "Wszystkie treningi wykonano z~ziarnem~0. W~ostatniej kolumnie podano różnicę mAP względem "
-              "konfiguracji bazowej wraz z~95-procentowym przedziałem ufności. Warianty ze stratami "
-              "\\emph{Multi-Similarity} i~\\emph{Circle} uczono odpowiednio z~$\\lambda=0{,}5$ "
-              "i~$(m,\\gamma)=(0{,}4;\\,80)$, a~wariant ze stratą \\emph{ArcFace} z~próbkowaniem RAND "
-              "i~współczynnikiem regularyzacji wag równym $5\\cdot10^{-4}$.",
-        arraystretch=1.18, tabcolsep=3, width="0.97\\linewidth",
-    ))
+    # stage 5
+    tables.append(verification_table(runs_dir, bootstrap))
 
     def seeds_table(name: str, caption: str, seeds: tuple[str, ...]) -> Table:
         values = [scores(runs_dir, run) for run in seeds]

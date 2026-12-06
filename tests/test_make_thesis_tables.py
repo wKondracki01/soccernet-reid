@@ -175,6 +175,54 @@ def test_difference_is_found_whichever_way_round_it_was_saved() -> None:
     assert script.interval(-0.0042, 0.0043) == "[$-$0,42; +0,43]"
 
 
+def test_a_difference_is_taken_from_the_values_the_tables_show() -> None:
+    script = _load_script()
+    # 0,8121 and 0,8035 are shown: 0,86 of a point apart, though the full values are 0,868 apart
+    assert script.shown(0.81214) == 0.8121
+    assert script.points(script.shown_difference(0.81214, 0.80346)) == "+0,86"
+    assert script.points(0.81214 - 0.80346) == "+0,87"
+
+
+def _write_scores(runs_dir: Path, name: str, m_ap: float) -> None:
+    (runs_dir / name).mkdir()
+    saved = {"epoch": 39, "mAP": m_ap, "rank-1": 0.7, "rank-5": 0.9, "rank-10": 0.98}
+    (runs_dir / name / "eval_valid.json").write_text(json.dumps(saved))
+
+
+def test_verification_differences_agree_with_the_map_column(tmp_path) -> None:
+    script = _load_script()
+    base = script.BASE_SEEDS[0]
+    maps = {base: 0.80346, "G5_STRONG": 0.81214}          # shown 0,8035 and 0,8121
+    maps.update({run: 0.70 + k / 100 for k, (_, run) in enumerate(script.VERIFIED_VARIANTS) if run not in maps})
+    for run, m_ap in maps.items():
+        _write_scores(tmp_path, run, m_ap)
+    bootstrap = {f"{run} - {base}": {"d_map": maps[run] - maps[base], "d_map_ci": [0.0047, 0.0126]}
+                 for _, run in script.VERIFIED_VARIANTS}
+    table = script.verification_table(tmp_path, bootstrap)
+    assert table.rows[0][0] == "Konfiguracja bazowa" and table.rows[0][-1] == script.DASH
+    strong = next(row for row in table.rows if row is not None and row[0] == "Zestaw AUG-STRONG")
+    assert strong[1] == "\\textbf{0,8121}" and strong[-1] == "+0,86 [+0,47; +1,26]"
+    script.render(table)
+
+
+def test_loss_setting_differences_agree_with_the_map_column(tmp_path, monkeypatch) -> None:
+    script = _load_script()
+    monkeypatch.setattr(script, "embedding_geometry", lambda runs_dir, name: (0.5, 10.0))
+    pairs = [("G2_CONT", "G2_CONT_M1"), ("G2_MS", "G2_MS_B05"), ("G2_CIRCLE", "G2_CIRCLE_M04"),
+             ("G2_CE", "G2_CE_WD"), ("G2_ARC", "G2_ARC_WD")]
+    maps = {run: 0.60 + k / 100 for k, run in enumerate(name for pair in pairs for name in pair)}
+    maps["G1_PK_SA_BH"] = 0.75
+    maps["G2_CE"], maps["G2_CE_WD"] = 0.47434, 0.54736   # shown 0,4743 and 0,5474: 7,31 apart, 7,302 in full
+    for run, m_ap in maps.items():
+        _write_scores(tmp_path, run, m_ap)
+    bootstrap = {f"{second} - {first}": {"d_map": maps[second] - maps[first], "d_map_ci": [0.0655, 0.0806]}
+                 for first, second in pairs}
+    _, settings = script.loss_results_tables(tmp_path, bootstrap)
+    differences = [row[-1] for row in settings.rows if row is not None and row[-1] != script.DASH]
+    assert differences[3] == "+7,31 [+6,55; +8,06]"
+    script.render(settings)
+
+
 def test_dataset_tables_count_classes_and_sampler_pools() -> None:
     pd = pytest.importorskip("pandas")
     script = _load_script()
@@ -293,6 +341,24 @@ def test_reranking_table_has_a_bold_block_per_set_and_the_deviation_of_map_only(
     # knows what the deviation of mAP measures; how the parameters were chosen is in the text right above the table
     assert "z~trzech treningów o~różnych ziarnach, a~dla mAP także odchylenie standardowe z~próby" in table.notes
     assert "Zysk mAP liczono względem wyszukiwania bez re-rankingu" in table.notes and "Parametry" not in table.notes
+
+
+def test_reranking_gain_agrees_with_the_mean_map_shown(tmp_path) -> None:
+    script = _load_script()
+
+    def result(m: float) -> dict:
+        return {"mAP": m, "rank-1": 0.75, "rank-5": 0.94, "rank-10": 0.98}
+
+    # the means show 0,8116 and 0,8312, which are 1,96 of a point apart; in full they are 1,954 apart
+    for run in ("A", "B", "C"):
+        (tmp_path / run).mkdir()
+        methods = {name: {"metrics": result(m)}
+                   for name, m in (("k_reciprocal", 0.81464), ("dual_softmax", 0.82124), ("both", 0.83118))}
+        for file_name, key in (("rerank_valid.json", "best"), ("rerank_test.json", "methods")):
+            (tmp_path / run / file_name).write_text(json.dumps({"baseline": result(0.81164), key: methods}))
+    table = script.reranking_table(tmp_path, ("A", "B", "C"))
+    rows = [row for row in table.rows if row is not None and not row[0].startswith("\\multicolumn")]
+    assert rows[3][0] == "Wariant łączony" and rows[3][-1] == "+1,96"
 
 
 def test_cost_grid_has_four_number_columns_of_one_width() -> None:
