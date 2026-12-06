@@ -10,6 +10,7 @@ Inputs
     outputs/_g/UNTRAINED_valid.json         scripts/untrained_reference.py
     outputs/runs/RUN/stdout.log             the configuration the run was started with
     outputs/runs/RUN/eval_valid.json        re-evaluation of the saved best checkpoint
+    outputs/runs/RUN/wandb_evals.json       scripts/wandb_evals.py, only for a run stopped early
     outputs/runs/RUN/eval_test.json         final models only
     outputs/runs/RUN/rerank_{valid,test}.json   final models only
     outputs/runs/RUN/embeddings_valid.npz   only for the table on loss settings
@@ -286,15 +287,23 @@ def logged_evals(runs_dir: Path, name: str) -> list[tuple[int, float, float]]:
 def best_scores(runs_dir: Path, name: str) -> tuple[int, tuple[float | None, ...]]:
     """(epoch, scores) of the saved best checkpoint; the epoch is counted from 1.
 
-    A run that was stopped early has no re-evaluation file; its mAP and Rank-1 then come
-    from the training log, which does not print Rank-5 and Rank-10 (returned as None).
+    A run that was stopped early has no re-evaluation file. Its best validation is then found
+    in the training log, which prints only mAP and Rank-1. All four measures of that validation
+    come from wandb_evals.json (scripts/wandb_evals.py), which must agree with the log in mAP and
+    Rank-1; without that file Rank-5 and Rank-10 are returned as None.
     """
     path = runs_dir / name / "eval_valid.json"
-    if not path.exists():
-        epoch, m_ap, rank1 = max(logged_evals(runs_dir, name), key=lambda e: e[1])
+    if path.exists():
+        data = json.loads(path.read_text())
+        return int(data["epoch"]) + 1, tuple(float(data[m]) for m in METRICS)
+    epoch, m_ap, rank1 = max(logged_evals(runs_dir, name), key=lambda e: e[1])
+    logged = runs_dir / name / "wandb_evals.json"
+    if not logged.exists():
         return epoch, (m_ap, rank1, None, None)
-    data = json.loads(path.read_text())
-    return int(data["epoch"]) + 1, tuple(float(data[m]) for m in METRICS)
+    found = [e for e in json.loads(logged.read_text())["evals"] if int(e["epoch"]) + 1 == epoch]
+    if len(found) != 1 or (f"{found[0]['mAP']:.4f}", f"{found[0]['rank-1']:.4f}") != (f"{m_ap:.4f}", f"{rank1:.4f}"):
+        raise ValueError(f"{name}: wandb_evals.json does not hold the validation after epoch {epoch} of the training log")
+    return epoch, tuple(float(found[0][m]) for m in METRICS)
 
 
 def scores(runs_dir: Path, name: str) -> tuple[float, ...]:

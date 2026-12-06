@@ -154,6 +154,19 @@ def test_scores_come_from_the_re_evaluation_and_fall_back_to_the_log(tmp_path) -
     assert script.best_scores(tmp_path, "A") == (60, (0.8, 0.7, 0.9, 0.95))        # epochs are counted from 1
 
 
+def test_a_stopped_run_takes_all_four_measures_of_its_best_validation_from_wandb(tmp_path) -> None:
+    script = _load_script()
+    _write_run(tmp_path, "A", evals=((0.41, 0.30), (0.45, 0.32), (0.23, 0.10)))
+    logged = [(4, 0.410021, 0.299987, 0.66, 0.89), (9, 0.450012, 0.320031, 0.70, 0.90), (14, 0.23, 0.10, 0.40, 0.67)]
+    path = tmp_path / "A" / "wandb_evals.json"
+    path.write_text(json.dumps({"evals": [dict(zip(("epoch", *script.METRICS), e, strict=True)) for e in logged]}))
+    assert script.best_scores(tmp_path, "A") == (10, (0.450012, 0.320031, 0.70, 0.90))
+    logged[1] = (9, 0.4612, 0.320031, 0.70, 0.90)        # not the validation printed in the log
+    path.write_text(json.dumps({"evals": [dict(zip(("epoch", *script.METRICS), e, strict=True)) for e in logged]}))
+    with pytest.raises(ValueError, match="after epoch 10"):
+        script.best_scores(tmp_path, "A")
+
+
 def test_difference_is_found_whichever_way_round_it_was_saved() -> None:
     script = _load_script()
     saved = {"A - B": {"d_map": 0.02, "d_map_ci": [0.01, 0.03]}}
