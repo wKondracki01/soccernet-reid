@@ -916,21 +916,28 @@ def result_tables(runs: dict[str, dict], runs_dir: Path, bootstrap: dict[str, di
     tables.append(final_table(runs_dir))
     tables.append(reranking_table(runs_dir))
 
-    # embedding size; the row of 512 is the mean of the three trainings of the final configuration
+    # embedding size; the row of 512 is the mean of the three trainings of the final configuration, for the scores
+    # and for the effective dimensionality alike
     valid = [scores(runs_dir, run) for run in FINAL_SEEDS]
     final_mean = tuple(statistics.mean(col) for col in zip(*valid, strict=True))
     by_size = [(64, scores(runs_dir, "G6_D64")), (128, scores(runs_dir, "G6_D128")), (256, scores(runs_dir, "G6_D256")),
                (512, final_mean), (1024, scores(runs_dir, "G6_D1024"))]
+    # the effective dimensionality of the validation embeddings of the same models, as in the table of the loss
+    # settings; the text of the thesis reports these values next to the table
+    spread = {size: embedding_geometry(runs_dir, f"G6_D{size}")[1] for size in (64, 128, 256, 1024)}
+    spread[512] = statistics.mean(embedding_geometry(runs_dir, run)[1] for run in FINAL_SEEDS)
     cells = metric_cells([v for _, v in by_size])
     tables.append(Table(
         "wyniki-wymiar",
         # only the row of 512 is the final configuration, so the caption names the results, not the configuration
         "Wyniki uzyskane na zbiorze walidacyjnym w~zależności od wymiaru wektora cech " + FINAL_SETUP,
-        "rrrrr", [["Wymiar wektora cech", *METRIC_HEADER]],
-        [[str(size), *c] for (size, _), c in zip(by_size, cells, strict=True)],
+        "rrrrrr", [["Wymiar wektora cech", *METRIC_HEADER, "$D_{\\mathrm{ef}}$"]],
+        [[str(size), *c, pl(spread[size], 1)] for (size, _), c in zip(by_size, cells, strict=True)],
         notes="Dla wymiaru 512 podano średnie z~trzech treningów konfiguracji końcowej zestawionych "
               "w~tabeli~\\ref{tab:wyniki-koncowa}. Każdy z~pozostałych wymiarów sprawdzono "
-              "w~jednym treningu z~ziarnem~0.",
+              "w~jednym treningu z~ziarnem~0. Wymiarowość efektywną $D_{\\mathrm{ef}}$ obliczono dla wszystkich "
+              "wycinków walidacyjnych na podstawie wektorów cech po normalizacji L2, uzyskanych z~najlepszego "
+              "zapisu modelu z~każdego treningu.",
         arraystretch=1.18, tabcolsep=4.5, width="0.97\\linewidth"))
 
     # the challenge leaderboard next to the final configuration; a different split, so only for orientation
