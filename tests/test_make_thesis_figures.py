@@ -186,7 +186,7 @@ def test_initialisation_series_takes_the_stopped_run_and_its_best_epoch_from_its
     script = _load_script()
     _initialisation_inputs(runs, tmp_path)
     (triplet, (pretrained, random)), (circle, _) = script.initialisation_series(runs, tmp_path)
-    assert (triplet, circle) == ("Strata trójkowa, AUG-STRONG", "Circle, AUG-MED")
+    assert (triplet, circle) == ("Strata trójkowa", "Strata Circle")
     assert (pretrained["name"], pretrained["best"]) == ("G5_STRONG", 5)
     # the kept checkpoint of the stopped run is the one with the highest mAP, after the 10th epoch
     assert random == {"name": "G6_SCRATCH", "epochs": [5, 10, 15], "mAP": [0.4127, 0.4514, 0.2325], "best": 10}
@@ -202,12 +202,6 @@ def test_initialisation_figure_is_saved(runs, tmp_path) -> None:
     script.draw_initialisation(runs, tmp_path, distance, tmp_path / "out")
     assert sorted(p.name for p in (tmp_path / "out").iterdir()) == ["krzywe_inicjalizacja.pdf",
                                                                      "krzywe_inicjalizacja.png"]
-
-
-def test_legend_samples_take_the_marker_of_each_series() -> None:
-    pytest.importorskip("matplotlib")
-    handles, labels = _load_script()._legend_items([("#000000", "A"), ("#ff0000", "B")], markers=("o", "s"))
-    assert [h.get_marker() for h in handles] == ["o", "s"] and labels == ["A", "B"]
 
 
 def test_dimension_points_are_sorted_and_512_carries_the_seed_range(runs) -> None:

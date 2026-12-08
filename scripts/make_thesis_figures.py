@@ -248,16 +248,12 @@ def _curve_line(ax, run: dict, colour: str, from_epoch: int = 0, mark_best: bool
     return x, y
 
 
-def _legend_items(entries: list[tuple[str, str]], best: bool = False, extra: list | None = None,
-                  markers: tuple[str, ...] | None = None):
-    """Handles and labels of the series; ``best`` adds the open circle of the selected model,
-    ``extra`` holds further (handle, label) pairs and ``markers`` the marker of each series when not
-    all of them are circles."""
+def _legend_items(entries: list[tuple[str, str]], best: bool = False, extra: list | None = None):
+    """Handles and labels of the series; ``best`` adds the open circle of the selected model and
+    ``extra`` holds further (handle, label) pairs."""
     from matplotlib.lines import Line2D
 
-    markers = markers or ("o",) * len(entries)
-    handles = [Line2D([0], [0], **{**_measured(colour, 1), "marker": marker})
-               for (colour, _), marker in zip(entries, markers, strict=True)]
+    handles = [Line2D([0], [0], **_measured(colour, 1)) for colour, _ in entries]
     labels = [label for _, label in entries]
     if best:
         handles.append(Line2D([0], [0], markeredgecolor=SLATE, **_best_ring(_measured(SLATE, 1)["markersize"])))
@@ -332,19 +328,17 @@ def _band_handler():
 
 
 def _legend_below(fig, entries: list[tuple[str, str]], best: bool = False, extra: list | None = None,
-                  ncol: int | None = None, solid: float | None = None, inline: list | None = None,
-                  markers: tuple[str, ...] | None = None) -> None:
+                  ncol: int | None = None, solid: float | None = None, inline: list | None = None) -> None:
     """Legend centred under the axes: the series in one row (or ``ncol`` columns), followed in the same
     row by any ``inline`` (handle, label) pairs, and in a second row the open circle of the selected
     model and any ``extra`` (handle, label) pairs. With ``solid`` (a line width) each series shows,
-    under its usual sample, the continuous line it has in another panel; ``markers`` gives the marker
-    of each series when not all of them are circles. Drawn after tight_layout, so that it never covers
-    a line."""
+    under its usual sample, the continuous line it has in another panel. Drawn after tight_layout, so
+    that it never covers a line."""
     from matplotlib.lines import Line2D
 
     rows = []
     if entries:
-        handles, labels = _legend_items(entries, markers=markers)
+        handles, labels = _legend_items(entries)
         if solid:
             handles = [(h, Line2D([0], [0], color=colour, linewidth=solid))
                        for h, (colour, _) in zip(handles, entries, strict=True)]
@@ -609,9 +603,11 @@ def validation_curve_from_log(path: Path) -> tuple[list[int], list[float]]:
 
 
 # The columns of the initialisation figure: the panel title, the run with ImageNet weights and the same
-# run from random weights. G6_SCRATCH was stopped early and has no review entry.
-INITIALISATION_PAIRS = (("Strata trójkowa, AUG-STRONG", "G5_STRONG", "G6_SCRATCH"),
-                        ("Circle, AUG-MED", "G5_CIRCLE", "G6_SCRATCH_CIRCLE"))
+# run from random weights. G6_SCRATCH was stopped early and has no review entry. The titles name the loss
+# only, as the panels of the stage-5 figure do; the caption gives the sampling and the augmentation set
+# of both pairs.
+INITIALISATION_PAIRS = (("Strata trójkowa", "G5_STRONG", "G6_SCRATCH"),
+                        ("Strata Circle", "G5_CIRCLE", "G6_SCRATCH_CIRCLE"))
 STOPPED_RUN = "G6_SCRATCH"
 BATCH_DISTANCE_FILE = "BATCH_DISTANCE_BY_EPOCH.json"     # written by scripts/batch_distance_by_epoch.py
 
@@ -639,15 +635,18 @@ def initialisation_series(runs: dict[str, dict], runs_dir: Path) -> list[tuple[s
 def draw_initialisation(runs: dict[str, dict], runs_dir: Path, distance: dict[str, dict], out_dir: Path) -> None:
     """Top row: validation mAP with the selected model ringed. Bottom row: the mean distance between the
     L2-normalised embeddings of the crops of a training batch, averaged over every complete epoch
-    (``distance`` as written by scripts/batch_distance_by_epoch.py)."""
+    (``distance`` as written by scripts/batch_distance_by_epoch.py). Both initialisations are drawn as
+    the series of the other learning curves are, with circles and ticks every ten epochs from 0, and a
+    note marks where the training from random weights with the triplet loss was stopped."""
     import matplotlib.pyplot as plt
 
     columns = initialisation_series(runs, runs_dir)
-    fig, axes = plt.subplots(2, 2, sharex=True, sharey="row", figsize=(0.97 * TEXT_WIDTH_IN, 4.4))
+    width = 0.9 * TEXT_WIDTH_IN                  # printed at 0.9 of the text width, as the author set it
+    fig, axes = plt.subplots(2, 2, sharex=True, sharey="row", figsize=(width, 4.1))
     for column, (title, series) in enumerate(columns):
         top, bottom = axes[0, column], axes[1, column]
-        for run, colour, marker in zip(series, (CURVE_1, CURVE_2), ("o", "s"), strict=True):
-            style = {**_measured(colour, len(run["epochs"])), "marker": marker}
+        for run, colour in zip(series, (CURVE_1, CURVE_2), strict=True):
+            style = _measured(colour, len(run["epochs"]))
             top.plot(run["epochs"], run["mAP"], **style)
             i = run["epochs"].index(run["best"])
             top.plot([run["epochs"][i]], [run["mAP"][i]], markeredgecolor=colour, zorder=4,
@@ -655,19 +654,19 @@ def draw_initialisation(runs: dict[str, dict], runs_dir: Path, distance: dict[st
             values = distance[run["name"]]["distance_by_epoch"]
             bottom.plot(range(1, len(values) + 1), values, color=colour, linewidth=1.0, solid_capstyle="round")
         _curve_style(top, xlabel="", ylabel="mAP" if column == 0 else None, title=title)
-        _curve_style(bottom, ylabel="odległość w partii" if column == 0 else None)
+        _curve_style(bottom, ylabel="średnia odległość w partii" if column == 0 else None)
         _comma_axis(top, step=0.1)
         _comma_axis(bottom, digits=1, step=0.5)
-    axes[1, 0].set_xticks([5, 10, 20, 30, 40, 50, 60])
+    axes[1, 0].set_xticks(list(range(0, 61, 10)))
     axes[1, 0].set_xlim(0, 62)
     axes[0, 0].set_ylim(0.195, 0.845)
     axes[1, 0].set_ylim(-0.03, 1.6)
     stopped = columns[0][1][1]
-    axes[0, 0].annotate("ostatnia ocena", xy=(stopped["epochs"][-1], stopped["mAP"][-1]), xytext=(24, 0.29),
-                        fontsize=SIZE_NOTE, color=SLATE, arrowprops=dict(arrowstyle="-", color=RULE, lw=0.7))
+    axes[0, 0].annotate("przerwanie treningu", xy=(stopped["epochs"][-1], stopped["mAP"][-1]),
+                        xytext=(24, 0.29), fontsize=SIZE_NOTE, color=SLATE,
+                        arrowprops=dict(arrowstyle="-", color=RULE, lw=0.7))
     fig.tight_layout()
-    _legend_below(fig, [(CURVE_1, "wagi ImageNet"), (CURVE_2, "wagi losowe")], best=True, solid=1.0,
-                  markers=("o", "s"))
+    _legend_below(fig, [(CURVE_1, "wagi ImageNet"), (CURVE_2, "wagi losowe")], best=True, solid=1.0)
     _save(fig, out_dir, "krzywe_inicjalizacja")
     plt.close(fig)
 
