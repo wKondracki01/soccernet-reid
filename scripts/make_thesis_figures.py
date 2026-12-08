@@ -636,8 +636,9 @@ def draw_initialisation(runs: dict[str, dict], runs_dir: Path, distance: dict[st
     """Top row: validation mAP with the selected model ringed. Bottom row: the mean distance between the
     L2-normalised embeddings of the crops of a training batch, averaged over every complete epoch
     (``distance`` as written by scripts/batch_distance_by_epoch.py). Both initialisations are drawn as
-    the series of the other learning curves are, with circles and ticks every ten epochs from 0, and a
-    note marks where the training from random weights with the triplet loss was stopped."""
+    the series of the other learning curves are, with circles and ticks every ten epochs from 0. The
+    training from random weights with the triplet loss was stopped after 20 epochs; a label with a short
+    dark arrow to its last evaluation says so."""
     import matplotlib.pyplot as plt
 
     columns = initialisation_series(runs, runs_dir)
@@ -663,8 +664,9 @@ def draw_initialisation(runs: dict[str, dict], runs_dir: Path, distance: dict[st
     axes[1, 0].set_ylim(-0.03, 1.6)
     stopped = columns[0][1][1]
     axes[0, 0].annotate("przerwanie treningu", xy=(stopped["epochs"][-1], stopped["mAP"][-1]),
-                        xytext=(24, 0.29), fontsize=SIZE_NOTE, color=SLATE,
-                        arrowprops=dict(arrowstyle="-", color=RULE, lw=0.7))
+                        xytext=(27, 0.34), ha="left", va="center", fontsize=SIZE_NOTE, color=SLATE,
+                        arrowprops=dict(arrowstyle="-|>", color=SLATE, lw=0.7, mutation_scale=6,
+                                        shrinkA=2, shrinkB=4, relpos=(0, 0.5)))
     fig.tight_layout()
     _legend_below(fig, [(CURVE_1, "wagi ImageNet"), (CURVE_2, "wagi losowe")], best=True, solid=1.0)
     _save(fig, out_dir, "krzywe_inicjalizacja")
