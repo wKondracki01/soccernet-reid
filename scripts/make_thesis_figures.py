@@ -4,7 +4,7 @@ Inputs (all written by earlier steps, nothing is trained or evaluated here)
     outputs/_g/REVIEW_*.json   per-run validation curves and best epochs
     outputs/_g/ZERO_LOSS_BY_EPOCH.json   scripts/zero_loss_by_epoch.py (only for ``curves``)
     outputs/_g/speed.json      scripts/benchmark_speed.py (only for ``cost``)
-    outputs/runs/RUN/rerank_valid.json   scripts/eval_rerank.py (only for ``ladder``)
+    outputs/runs/RUN/rerank_valid.json   scripts/eval_rerank.py (only for ``ladder`` and ``wyszukiwanie``)
     outputs/runs/G6_SCRATCH/stdout.log   validation of the interrupted run (only for ``inicjalizacja``)
     outputs/_g/BATCH_DISTANCE_BY_EPOCH.json   scripts/batch_distance_by_epoch.py (only for ``inicjalizacja``)
     outputs/runs/RUN/embeddings_valid.npz   scripts/eval_checkpoint.py (only for ``cmc`` and ``wyszukiwanie``)
@@ -25,9 +25,10 @@ Figures (``--only`` picks a subset; each is saved as .pdf and .png)
     cost        validation mAP against the inference time of the backbone
     augment     the four augmentation presets applied to the same training crops
     cmc         share of queries answered within the first k results, for three models
-    wyszukiwanie  three figures of validation queries with their first five results: random queries and
-                queries answered wrongly at the first position by the final model, and queries that only
-                one of the final and the reference model answers at the first position, side by side
+    wyszukiwanie  four figures of validation queries with their first five results: random queries and
+                queries answered wrongly at the first position by the final model, queries that only one
+                of the final and the reference model answers at the first position, side by side, and
+                queries whose first result re-ranking makes right or wrong, without and with it side by side
 
 Text on the figures is Polish, numbers use a decimal comma.
 
@@ -966,13 +967,16 @@ def similarity_label(value: float) -> str:
     return text.replace("-", "−")
 
 
-def check_retrieval_rows(rows: list[dict], top_k: int = RETRIEVAL_TOP_K) -> None:
+def check_retrieval_rows(rows: list[dict], top_k: int = RETRIEVAL_TOP_K, ordered: bool = True) -> None:
     """Each drawn query must show its first correct crop among the first ``top_k`` results, and the shown
-    similarities must fall from left to right, as the ranking they come from does."""
+    similarities must fall from left to right, as the ranking they come from does. Re-ranked rows are
+    checked with ``ordered=False``: re-ranking orders the crops by other scores than these similarities."""
     for row in rows:
         if row["first_correct"] is None or row["first_correct"] > top_k:
             raise SystemExit(f"query {row['bbox_idx']}: first correct crop at {row['first_correct']}, "
                              f"after the {top_k} results drawn")
+        if not ordered:
+            continue
         shown = [g["similarity"] for g in row["gallery"][:top_k]]
         if any(b > a + 1e-9 for a, b in zip(shown, shown[1:])):
             raise SystemExit(f"query {row['bbox_idx']}: similarities not in ranking order: {shown}")
@@ -1013,6 +1017,74 @@ def retrieval_examples(runs_dir: Path, catalog) -> tuple[list[dict], list[dict],
     print("retrieval queries (bbox_idx): random", [r["bbox_idx"] for r in random_rows],
           "failures", [r["bbox_idx"] for r in failures], "compared", [a["bbox_idx"] for a, _ in pairs])
     return random_rows, failures, pairs
+
+
+# The re-ranking example of section 5.9: the same model and validation queries, ranked without re-ranking
+# and with the combined variant of section 5.7.2 (k-reciprocal re-ranking with the normalisation over the
+# queries of an action), at the parameters chosen for this model on the validation set. Of the queries whose
+# first result re-ranking makes right, and of those whose first result it makes wrong, three and one are
+# drawn with the seed of the other examples: on this model the first kind is about twice as common.
+RERANK_METHOD = "both"
+RERANK_FIXED, RERANK_BROKEN = 3, 1
+
+
+def reorder_row(row: dict, order: list[int]) -> dict:
+    """``row`` with its gallery in the given order of ``bbox_idx``. The position of the first correct crop
+    and the average precision follow the new order; each crop keeps its similarity to the query."""
+    by_id = {g["bbox_idx"]: g for g in row["gallery"]}
+    if len(order) != len(by_id) or set(order) != set(by_id):
+        raise SystemExit(f"query {row['bbox_idx']}: the new order holds other gallery crops than the ranking")
+    gallery = [by_id[b] for b in order]
+    hits = [k for k, g in enumerate(gallery, start=1) if g["correct"]]
+    ap = statistics.mean((i + 1) / k for i, k in enumerate(hits)) if hits else 0.0
+    return {**row, "gallery": gallery, "first_correct": hits[0] if hits else None, "ap": ap}
+
+
+def reranking_examples(runs_dir: Path, catalog) -> list[tuple[dict, dict]]:
+    """(without, with re-ranking) rows of the final model for the validation queries of the re-ranking
+    figure: RERANK_FIXED whose first result re-ranking makes right, then RERANK_BROKEN whose first result
+    it makes wrong. Both rankings are checked against the saved mAP and Rank-1."""
+    import numpy as np
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from eval_rerank import Actions
+    from visualize_retrieval import rank_queries
+
+    from soccernet_reid.eval.rerank import rankings_from_action_scores
+
+    run = runs_dir / RETRIEVAL_FINAL
+    with np.load(run / "embeddings_valid.npz", allow_pickle=False) as data:
+        emb = {k: data[k] for k in data.files}
+    tuned = json.loads((run / "rerank_valid.json").read_text())
+    if tuned.get("mode") != "tune" or tuned.get("split") != "valid":
+        raise SystemExit(f"{run / 'rerank_valid.json'} is not the result of tuning on the validation set")
+    best = tuned["best"][RERANK_METHOD]
+    plain = rank_queries(emb, catalog, "valid")
+    order = rankings_from_action_scores(
+        Actions(emb).scores(RERANK_METHOD, best["params"]),
+        emb["query_bbox_idx"], emb["gallery_bbox_idx"], emb["query_action_idx"], emb["gallery_action_idx"],
+    )
+    reranked = [reorder_row(r, order[str(r["bbox_idx"])]) for r in plain]
+    saved = json.loads((run / "eval_valid.json").read_text())
+    for rows, expected, label in ((plain, saved, "without"), (reranked, best["metrics"], "with")):
+        found = {"mAP": statistics.mean(r["ap"] for r in rows),
+                 "rank-1": statistics.mean(r["first_correct"] == 1 for r in rows)}
+        for key, value in found.items():
+            if abs(value - expected[key]) > 1e-6:
+                raise SystemExit(f"{RETRIEVAL_FINAL} {label} re-ranking: {key} of the drawn rankings "
+                                 f"{value:.6f}, saved {expected[key]:.6f}")
+    fixed = [(a, b) for a, b in zip(plain, reranked, strict=True)
+             if a["first_correct"] != 1 and b["first_correct"] == 1]
+    broken = [(a, b) for a, b in zip(plain, reranked, strict=True)
+              if a["first_correct"] == 1 and b["first_correct"] != 1]
+    rng = np.random.default_rng(RETRIEVAL_SEED)
+    pairs = [pool[i] for pool, n in ((fixed, RERANK_FIXED), (broken, RERANK_BROKEN))
+             for i in sorted(rng.choice(len(pool), size=n, replace=False))]
+    check_retrieval_rows([a for a, _ in pairs])
+    check_retrieval_rows([b for _, b in pairs], ordered=False)
+    print(f"re-ranking: first result made right in {len(fixed)} queries, made wrong in {len(broken)}; drawn",
+          [a["bbox_idx"] for a, _ in pairs], best["params"])
+    return pairs
 
 
 class _PrintCanvas:
@@ -1147,10 +1219,13 @@ def draw_retrieval(runs_dir: Path, catalog_path: Path, out_dir: Path) -> None:
 
     from soccernet_reid.data.catalog import load_catalog
 
-    random_rows, failures, pairs = retrieval_examples(runs_dir, load_catalog(catalog_path))
+    catalog = load_catalog(catalog_path)
+    random_rows, failures, pairs = retrieval_examples(runs_dir, catalog)
     draw_retrieval_pairs(random_rows, out_dir, "wyszukiwanie_koncowy_losowe")
     draw_retrieval_pairs(failures, out_dir, "wyszukiwanie_koncowy_pomylki")
     draw_retrieval_comparison(pairs, out_dir, "wyszukiwanie_koncowy_vs_odniesienie")
+    draw_retrieval_comparison(reranking_examples(runs_dir, catalog), out_dir, "wyszukiwanie_koncowy_reranking",
+                              titles=("Bez re-rankingu", "Z re-rankingiem"))
 
 
 FIGURES = ("ladder", "curves", "dimension", "inicjalizacja", "cost", "augment", "cmc", "wyszukiwanie")

@@ -286,6 +286,31 @@ def test_retrieval_rows_must_show_their_first_match_in_ranking_order() -> None:
         script.check_retrieval_rows([unordered])
 
 
+def test_re_ranked_rows_must_show_their_first_match_in_any_order_of_similarities() -> None:
+    script = _load_script()
+    unordered = _retrieval_row(1, 2)
+    unordered["gallery"][3]["similarity"] = 0.95
+    script.check_retrieval_rows([unordered], ordered=False)
+    with pytest.raises(SystemExit, match="first correct crop at 6"):
+        script.check_retrieval_rows([_retrieval_row(2, 6)], ordered=False)
+
+
+def test_reorder_row_follows_the_new_order_and_keeps_the_similarities() -> None:
+    script = _load_script()
+    gallery = [{"bbox_idx": b, "path": "crop.png", "similarity": s, "correct": c}
+               for b, s, c in ((10, 0.9, False), (11, 0.8, True), (12, 0.7, False), (13, 0.6, True))]
+    row = {"bbox_idx": 1, "path": "crop.png", "first_correct": 2, "ap": (1 / 2 + 2 / 4) / 2, "gallery": gallery}
+    moved = script.reorder_row(row, [11, 10, 13, 12])
+    assert [g["bbox_idx"] for g in moved["gallery"]] == [11, 10, 13, 12]
+    assert [g["similarity"] for g in moved["gallery"]] == [0.8, 0.9, 0.6, 0.7]
+    assert moved["first_correct"] == 1
+    assert moved["ap"] == pytest.approx((1 / 1 + 2 / 3) / 2)
+    assert row["first_correct"] == 2 and row["gallery"][0]["bbox_idx"] == 10      # the input is unchanged
+    for wrong in ([10, 11, 12], [10, 11, 12, 12], [10, 11, 12, 14]):
+        with pytest.raises(SystemExit, match="other gallery crops"):
+            script.reorder_row(row, wrong)
+
+
 def test_retrieval_figures_are_drawn_at_their_printed_width(tmp_path) -> None:
     pytest.importorskip("matplotlib")
     import matplotlib
