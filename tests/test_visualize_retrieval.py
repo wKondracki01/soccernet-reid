@@ -61,6 +61,9 @@ def test_rows_follow_the_evaluation_ranking(toy) -> None:
         d = [g["distance"] for g in row["gallery"]]
         assert d == sorted(d)                              # nearest first
         assert all(-1e-6 <= x <= 2 + 1e-6 for x in d)
+        s = [g["similarity"] for g in row["gallery"]]
+        assert s == sorted(s, reverse=True)                # the most similar first
+        assert all(g["distance"] == pytest.approx(1 - g["similarity"]) for g in row["gallery"])
 
 
 def test_correct_flags_ap_and_first_correct(toy) -> None:

@@ -252,3 +252,54 @@ def test_cmc_counts_queries_answered_within_k_results() -> None:
     }
     cmc = script.cmc_curve(emb, catalog, "valid", max_rank=3)
     assert cmc == pytest.approx([1 / 3, 1.0, 1.0])
+
+
+def _printed_width(pdf: Path) -> float:
+    """Width of the page of a one-page PDF, in PostScript points."""
+    import re
+
+    box = re.search(rb"/MediaBox\s*\[\s*([\d.\-]+)\s+([\d.\-]+)\s+([\d.\-]+)", pdf.read_bytes())
+    return float(box.group(3)) - float(box.group(1))
+
+
+def test_similarity_label_has_a_decimal_comma_and_a_minus_sign() -> None:
+    script = _load_script()
+    assert script.similarity_label(0.4943) == "0,494"
+    assert script.similarity_label(-0.0312) == "−0,031"
+    assert script.similarity_label(-0.0001) == "0,000"
+
+
+def _retrieval_row(query: int, first_correct: int, path: str = "crop.png") -> dict:
+    """A ranked query whose results fall in similarity and whose only match is at ``first_correct``."""
+    gallery = [{"path": path, "similarity": 0.9 - 0.1 * k, "correct": k + 1 == first_correct} for k in range(8)]
+    return {"bbox_idx": query, "path": path, "first_correct": first_correct, "gallery": gallery}
+
+
+def test_retrieval_rows_must_show_their_first_match_in_ranking_order() -> None:
+    script = _load_script()
+    script.check_retrieval_rows([_retrieval_row(1, 1), _retrieval_row(2, 5)])
+    with pytest.raises(SystemExit, match="first correct crop at 6"):
+        script.check_retrieval_rows([_retrieval_row(3, 6)])
+    unordered = _retrieval_row(4, 2)
+    unordered["gallery"][3]["similarity"] = 0.95
+    with pytest.raises(SystemExit, match="not in ranking order"):
+        script.check_retrieval_rows([unordered])
+
+
+def test_retrieval_figures_are_drawn_at_their_printed_width(tmp_path) -> None:
+    pytest.importorskip("matplotlib")
+    import matplotlib
+    from PIL import Image
+
+    matplotlib.use("Agg")
+    script = _load_script()
+    crop = tmp_path / "crop.png"
+    Image.new("RGB", (30, 70), (40, 120, 60)).save(crop)
+    rows = [_retrieval_row(i, 1 + i % 3, str(crop)) for i in range(6)]
+    out = tmp_path / "out"
+    script.draw_retrieval_pairs(rows, out, "pary")
+    script.draw_retrieval_comparison(list(zip(rows[:4], rows[2:], strict=True)), out, "porownanie")
+    assert sorted(p.name for p in out.iterdir()) == ["pary.pdf", "pary.png", "porownanie.pdf", "porownanie.png"]
+    text_width = script.TEXT_WIDTH_IN * 72
+    assert _printed_width(out / "pary.pdf") == pytest.approx(text_width, abs=0.1)
+    assert _printed_width(out / "porownanie.pdf") == pytest.approx(script.COMPARISON_WIDTH * text_width, abs=0.1)

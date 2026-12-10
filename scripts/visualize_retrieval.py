@@ -66,8 +66,9 @@ def rank_queries(emb: dict, catalog, split: str) -> list[dict]:
 
     Returns one dict per query with keys ``bbox_idx``, ``path``, ``action``,
     ``person``, ``ap``, ``first_correct`` (1-based rank, None if absent) and
-    ``gallery`` — a list of ``{"bbox_idx", "path", "distance", "correct"}`` in
-    ranking order.
+    ``gallery`` — a list of ``{"bbox_idx", "path", "similarity", "distance",
+    "correct"}`` in ranking order, where ``similarity`` is the cosine similarity
+    to the query and ``distance`` is one minus it.
     """
     sub = catalog[catalog["split"] == split]
     q_meta = sub[sub["role"] == "query"].set_index("bbox_idx")
@@ -97,9 +98,10 @@ def rank_queries(emb: dict, catalog, split: str) -> list[dict]:
             if correct:
                 hits += 1
                 precisions.append(hits / rank)
+            similarity = float(q_feat[qi] @ g_feat[g_pos[gb]])
             gallery.append({
                 "bbox_idx": gb, "path": g_meta.at[gb, "path"], "correct": correct,
-                "distance": float(1.0 - q_feat[qi] @ g_feat[g_pos[gb]]),
+                "similarity": similarity, "distance": 1.0 - similarity,
             })
         first = next((r for r, g in enumerate(gallery, start=1) if g["correct"]), None)
         out.append({

@@ -7,6 +7,8 @@ Inputs (all written by earlier steps, nothing is trained or evaluated here)
     outputs/runs/RUN/rerank_valid.json   scripts/eval_rerank.py (only for ``ladder``)
     outputs/runs/G6_SCRATCH/stdout.log   validation of the interrupted run (only for ``inicjalizacja``)
     outputs/_g/BATCH_DISTANCE_BY_EPOCH.json   scripts/batch_distance_by_epoch.py (only for ``inicjalizacja``)
+    outputs/runs/RUN/embeddings_valid.npz   scripts/eval_checkpoint.py (only for ``cmc`` and ``wyszukiwanie``)
+    outputs/catalog.parquet and the dataset images   (only for ``augment``, ``cmc`` and ``wyszukiwanie``)
 
 Figures (``--only`` picks a subset; each is saved as .pdf and .png)
     ladder      validation mAP after each step from the starting point to the final model
@@ -23,6 +25,9 @@ Figures (``--only`` picks a subset; each is saved as .pdf and .png)
     cost        validation mAP against the inference time of the backbone
     augment     the four augmentation presets applied to the same training crops
     cmc         share of queries answered within the first k results, for three models
+    wyszukiwanie  three figures of validation queries with their first five results: random queries and
+                queries answered wrongly at the first position by the final model, and queries that only
+                one of the final and the reference model answers at the first position, side by side
 
 Text on the figures is Polish, numbers use a decimal comma.
 
@@ -926,7 +931,229 @@ def draw_cmc(runs_dir: Path, catalog_path: Path, out_dir: Path, max_rank: int = 
     _save(fig, out_dir, "krzywe_cmc")
     plt.close(fig)
 
-FIGURES = ("ladder", "curves", "dimension", "inicjalizacja", "cost", "augment", "cmc")
+
+# The retrieval examples of section 5.9. The final model is the training of the final configuration with
+# seed 0; the reference model is the triplet-loss reference of table 5.1 (ResNet-18, PK, AUG-MIN, 60 epochs).
+RETRIEVAL_FINAL, RETRIEVAL_REFERENCE = "G5_STRONG", "G0a_reference"
+# The queries are drawn by scripts/visualize_retrieval.py with seed 0, as for the first version of these
+# figures, so the examples did not change when the figures were redrawn: six random validation queries,
+# six random ones whose first result shows another person, and four random ones that exactly one of the
+# two models answers with the right person at the first position.
+RETRIEVAL_SEED, RETRIEVAL_RANDOM, RETRIEVAL_FAILURES, RETRIEVAL_DIFFERING = 0, 6, 6, 4
+RETRIEVAL_TOP_K = 5                        # the first five results, those counted by Rank-5
+# The frame colours of the task figure of chapter 1 (scripts/make_thesis_schematics.py).
+FRAME_QUERY, FRAME_SAME, FRAME_OTHER = BLUE, "#1a9641", "#d7191c"
+FRAME_LEGEND = ((FRAME_QUERY, "zapytanie"), (FRAME_SAME, "ta sama osoba"), (FRAME_OTHER, "inna osoba"))
+# The printed geometry, in points. A crop is shown at the proportions of the network input (128 x 256),
+# as on the task figure; 31-point crops let two queries with their first five results fill the text width.
+CROP_W, CROP_H = 31.0, 62.0
+CROP_GAP, QUERY_GAP = 3.0, 9.0             # between neighbouring results; between a query and its results
+FRAME_WIDTH = 1.5
+NUMBER_DROP = 8.5                          # from the lower edge of a crop to the baseline of the number under it
+ROW_SPACE = 18.5                           # from the lower edge of a row of crops to the upper edge of the next
+SIDE = 2.0                                 # room at both sides for "zapytanie", which is wider than a crop
+LEGEND_BOTTOM, LEGEND_AREA = 3.0, 33.5     # the legend row; the lowest crops end LEGEND_AREA above the bottom
+COMPARISON_WIDTH = 0.9                     # of the text width, the width at which the thesis prints it
+
+
+def similarity_label(value: float) -> str:
+    """A cosine similarity with a decimal comma and a typographic minus. Three decimals, as the values on
+    the CMC figure of the same section: with two, neighbouring results of two examples showed the same
+    number, one of them a wrong crop ranked just above the right one."""
+    text = pl(value, 3)
+    if text in ("-0,000", "0,000"):
+        return "0,000"
+    return text.replace("-", "−")
+
+
+def check_retrieval_rows(rows: list[dict], top_k: int = RETRIEVAL_TOP_K) -> None:
+    """Each drawn query must show its first correct crop among the first ``top_k`` results, and the shown
+    similarities must fall from left to right, as the ranking they come from does."""
+    for row in rows:
+        if row["first_correct"] is None or row["first_correct"] > top_k:
+            raise SystemExit(f"query {row['bbox_idx']}: first correct crop at {row['first_correct']}, "
+                             f"after the {top_k} results drawn")
+        shown = [g["similarity"] for g in row["gallery"][:top_k]]
+        if any(b > a + 1e-9 for a, b in zip(shown, shown[1:])):
+            raise SystemExit(f"query {row['bbox_idx']}: similarities not in ranking order: {shown}")
+
+
+def retrieval_examples(runs_dir: Path, catalog) -> tuple[list[dict], list[dict], list[tuple[dict, dict]]]:
+    """(random queries, failures, (final, reference) rows of the queries only one model answers at the first
+    position) of the validation set. The rankings are checked against the saved mAP and Rank-1."""
+    import numpy as np
+
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from visualize_retrieval import rank_queries, select_differing, select_queries
+
+    ranked = {}
+    for name in (RETRIEVAL_FINAL, RETRIEVAL_REFERENCE):
+        with np.load(runs_dir / name / "embeddings_valid.npz", allow_pickle=False) as data:
+            emb = {k: data[k] for k in data.files}
+        rows = rank_queries(emb, catalog, "valid")
+        saved = json.loads((runs_dir / name / "eval_valid.json").read_text())
+        found = {"mAP": statistics.mean(r["ap"] for r in rows),
+                 "rank-1": statistics.mean(r["first_correct"] == 1 for r in rows)}
+        for key, value in found.items():
+            if abs(value - saved[key]) > 1e-6:
+                raise SystemExit(f"{name}: {key} of the drawn rankings {value:.6f}, saved {saved[key]:.6f}")
+        ranked[name] = rows
+    final, reference = ranked[RETRIEVAL_FINAL], ranked[RETRIEVAL_REFERENCE]
+    random_rows = select_queries(final, "random", RETRIEVAL_RANDOM, RETRIEVAL_SEED)
+    failures = select_queries(final, "failures", RETRIEVAL_FAILURES, RETRIEVAL_SEED)
+    by_id = {r["bbox_idx"]: r for r in reference}
+    pairs = [(r, by_id[r["bbox_idx"]]) for r in select_differing(final, reference, RETRIEVAL_DIFFERING,
+                                                                  RETRIEVAL_SEED)]
+    if any(r["first_correct"] == 1 for r in failures):
+        raise SystemExit("a failure query is answered correctly at the first position")
+    if any((a["first_correct"] == 1) == (b["first_correct"] == 1) for a, b in pairs):
+        raise SystemExit("a compared query is answered at the first position by both models or by neither")
+    for rows in (random_rows, failures, [r for pair in pairs for r in pair]):
+        check_retrieval_rows(rows)
+    print("retrieval queries (bbox_idx): random", [r["bbox_idx"] for r in random_rows],
+          "failures", [r["bbox_idx"] for r in failures], "compared", [a["bbox_idx"] for a, _ in pairs])
+    return random_rows, failures, pairs
+
+
+class _PrintCanvas:
+    """A figure drawn at its printed size: positions, line widths and text sizes in points."""
+
+    def __init__(self, width: float, height: float) -> None:
+        import matplotlib.pyplot as plt
+
+        self.width, self.height = width, height
+        self.fig = plt.figure(figsize=(width / 72, height / 72))
+        self.ax = self.fig.add_axes((0, 0, 1, 1))
+        self.ax.set(xlim=(0, width), ylim=(0, height))
+        self.ax.axis("off")
+
+    def crop(self, path: str, x: float, y: float, colour: str) -> None:
+        """The crop at the proportions of the network input, its lower left corner at (x, y), framed."""
+        from matplotlib.patches import Rectangle
+        from PIL import Image
+
+        with Image.open(PROJECT_ROOT / path) as im:      # catalog paths are relative to the project
+            image = im.convert("RGB").resize((128, 256))
+        self.ax.imshow(image, extent=(x, x + CROP_W, y, y + CROP_H), aspect="auto", interpolation="antialiased",
+                       zorder=1)
+        self.ax.add_patch(Rectangle((x, y), CROP_W, CROP_H, fill=False, edgecolor=colour, linewidth=FRAME_WIDTH,
+                                    joinstyle="miter", zorder=2))
+
+    def text(self, x: float, y: float, value: str, size: float = SIZE_NOTE, ha: str = "center",
+             va: str = "baseline") -> None:
+        self.ax.text(x, y, value, fontsize=size, color=SLATE, ha=ha, va=va)
+
+    def text_width(self, value: str, size: float = SIZE_NOTE) -> float:
+        probe = self.ax.text(0, 0, value, fontsize=size)
+        width = probe.get_window_extent(self.fig.canvas.get_renderer()).width * 72 / self.fig.dpi
+        probe.remove()
+        return width
+
+    def rule(self, x: float, y0: float, y1: float) -> None:
+        self.ax.plot([x, x], [y0, y1], color=RULE, linewidth=0.8, solid_capstyle="butt")
+
+    def frame_legend(self) -> None:
+        """The three frame colours in one row centred under the crops, as the series of the other figures."""
+        from matplotlib.patches import Rectangle
+
+        swatch_w, swatch_h, pad, spacing = 6.0, 12.0, 4.0, 16.0
+        widths = [self.text_width(label) for _, label in FRAME_LEGEND]
+        x = (self.width - sum(swatch_w + pad + w for w in widths) - spacing * (len(widths) - 1)) / 2
+        for (colour, label), w in zip(FRAME_LEGEND, widths, strict=True):
+            self.ax.add_patch(Rectangle((x, LEGEND_BOTTOM), swatch_w, swatch_h, fill=False, edgecolor=colour,
+                                        linewidth=FRAME_WIDTH, joinstyle="miter"))
+            self.text(x + swatch_w + pad, LEGEND_BOTTOM + swatch_h / 2, label, ha="left", va="center_baseline")
+            x += swatch_w + pad + w + spacing
+
+    def save(self, out_dir: Path, name: str) -> None:
+        """At the drawn size: a tight bounding box would change the printed size of the text."""
+        import matplotlib.pyplot as plt
+
+        out_dir.mkdir(parents=True, exist_ok=True)
+        for ext in ("pdf", "png"):
+            self.fig.savefig(out_dir / f"{name}.{ext}", dpi=300, facecolor="white")
+        plt.close(self.fig)
+        print(f"wrote {out_dir / name}.pdf / .png")
+
+
+def _results(canvas: _PrintCanvas, row: dict, x: float, y: float, header: float | None) -> None:
+    """The first results of one query from ``x`` to the right, each with its similarity under it; with
+    ``header`` the positions are written above them at that height."""
+    for k, item in enumerate(row["gallery"][:RETRIEVAL_TOP_K]):
+        cx = x + k * (CROP_W + CROP_GAP)
+        canvas.crop(item["path"], cx, y, FRAME_SAME if item["correct"] else FRAME_OTHER)
+        canvas.text(cx + CROP_W / 2, y - NUMBER_DROP, similarity_label(item["similarity"]))
+        if header is not None:
+            canvas.text(cx + CROP_W / 2, header, str(k + 1))
+
+
+RESULTS_W = RETRIEVAL_TOP_K * CROP_W + (RETRIEVAL_TOP_K - 1) * CROP_GAP
+
+
+def draw_retrieval_pairs(rows: list[dict], out_dir: Path, name: str) -> None:
+    """Two queries in every row, each followed by its first results; the queries are lettered in reading
+    order, so that the text can point to them. Drawn for the full text width.
+    """
+    width = TEXT_WIDTH_IN * 72
+    block = CROP_W + QUERY_GAP + RESULTS_W
+    gap = width - 2 * SIDE - 2 * block                       # between the two queries of a row
+    n_rows = (len(rows) + 1) // 2
+    header = 12.0
+    height = LEGEND_AREA + n_rows * CROP_H + (n_rows - 1) * ROW_SPACE + header
+    canvas = _PrintCanvas(width, height)
+    top = height - header
+    for i, row in enumerate(rows):
+        line, column = divmod(i, 2)
+        x = SIDE + column * (block + gap)
+        y = top - line * (CROP_H + ROW_SPACE) - CROP_H
+        canvas.crop(row["path"], x, y, FRAME_QUERY)
+        canvas.text(x + CROP_W / 2, y - NUMBER_DROP, f"({chr(ord('a') + i)})")
+        if line == 0:
+            canvas.text(x + CROP_W / 2, top + 5, "zapytanie")
+        _results(canvas, row, x + CROP_W + QUERY_GAP, y, top + 5 if line == 0 else None)
+    canvas.rule(SIDE + block + gap / 2, LEGEND_AREA - NUMBER_DROP - 2, top)
+    canvas.frame_legend()
+    canvas.save(out_dir, name)
+
+
+def draw_retrieval_comparison(pairs: list[tuple[dict, dict]], out_dir: Path, name: str,
+                              titles: tuple[str, str] = ("Konfiguracja końcowa", "Punkt odniesienia")) -> None:
+    """One query in every row, followed by the first results of each of the two models, under their titles.
+    Drawn for COMPARISON_WIDTH of the text width.
+    """
+    width = COMPARISON_WIDTH * TEXT_WIDTH_IN * 72
+    gap = width - 2 * SIDE - (CROP_W + QUERY_GAP + 2 * RESULTS_W)      # between the results of the models
+    header = 25.0
+    height = LEGEND_AREA + len(pairs) * CROP_H + (len(pairs) - 1) * ROW_SPACE + header
+    canvas = _PrintCanvas(width, height)
+    top = height - header
+    starts = (SIDE + CROP_W + QUERY_GAP, SIDE + CROP_W + QUERY_GAP + RESULTS_W + gap)
+    canvas.text(SIDE + CROP_W / 2, top + 5, "zapytanie")
+    for x, title in zip(starts, titles, strict=True):
+        canvas.text(x + RESULTS_W / 2, top + 16, title, size=SIZE_TITLE)
+    for line, rows in enumerate(pairs):
+        y = top - line * (CROP_H + ROW_SPACE) - CROP_H
+        canvas.crop(rows[0]["path"], SIDE, y, FRAME_QUERY)
+        canvas.text(SIDE + CROP_W / 2, y - NUMBER_DROP, f"({chr(ord('a') + line)})")
+        for x, row in zip(starts, rows, strict=True):
+            _results(canvas, row, x, y, top + 5 if line == 0 else None)
+    canvas.rule(starts[1] - gap / 2, LEGEND_AREA - NUMBER_DROP - 2, top)
+    canvas.frame_legend()
+    canvas.save(out_dir, name)
+
+
+def draw_retrieval(runs_dir: Path, catalog_path: Path, out_dir: Path) -> None:
+    import pyarrow.dataset  # noqa: F401  (before anything that may load torch)
+
+    from soccernet_reid.data.catalog import load_catalog
+
+    random_rows, failures, pairs = retrieval_examples(runs_dir, load_catalog(catalog_path))
+    draw_retrieval_pairs(random_rows, out_dir, "wyszukiwanie_koncowy_losowe")
+    draw_retrieval_pairs(failures, out_dir, "wyszukiwanie_koncowy_pomylki")
+    draw_retrieval_comparison(pairs, out_dir, "wyszukiwanie_koncowy_vs_odniesienie")
+
+
+FIGURES = ("ladder", "curves", "dimension", "inicjalizacja", "cost", "augment", "cmc", "wyszukiwanie")
 
 
 def main() -> int:
@@ -966,6 +1193,8 @@ def main() -> int:
         draw_augmentations(args.catalog, args.out)
     if "cmc" in args.only:
         draw_cmc(args.runs, args.catalog, args.out)
+    if "wyszukiwanie" in args.only:
+        draw_retrieval(args.runs, args.catalog, args.out)
     return 0
 
 
