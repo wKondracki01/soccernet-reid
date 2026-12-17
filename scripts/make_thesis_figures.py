@@ -877,11 +877,12 @@ def cmc_curve(emb: dict, catalog, split: str, max_rank: int = 10) -> list[float]
     return (hits / len(q_ids)).tolist()
 
 
-# (label on the figure, colour, runs whose curves are averaged)
+# (label on the figure, colour, runs whose curves are averaged). The labels name the models as the
+# caption and the text do; the classification model is the stage-2 ArcFace run with weight decay.
 CMC_SERIES: tuple[tuple[str, str, tuple[str, ...]], ...] = (
     ("konfiguracja końcowa (średnia z trzech treningów)", CURVE_1, FINAL_SEEDS),
-    ("punkt odniesienia (R18, PK, AUG-MIN)", CURVE_2, ("G0a_reference",)),
-    ("klasyfikacja: ArcFace (R18)", CURVE_3, ("G2_ARC_WD",)),
+    ("punkt odniesienia ze stratą trójkową", CURVE_2, ("G0a_reference",)),
+    ("model ze stratą ArcFace i regularyzacją wag", CURVE_3, ("G2_ARC_WD",)),
 )
 
 
@@ -915,16 +916,18 @@ def draw_cmc(runs_dir: Path, catalog_path: Path, out_dir: Path, max_rank: int = 
     ks = list(range(1, max_rank + 1))
     width = 0.75 * TEXT_WIDTH_IN                 # printed at 0.75 of the text width
     fig, ax = plt.subplots(figsize=(width, 0.66 * width))
-    _curve_style(ax, xlabel="k (liczba pierwszych wyników)",
-                 ylabel="odsetek zapytań z trafieniem\nwśród pierwszych k wyników")
+    # the y axis is named by the measure, as the other figures name it mAP: the value of the curve at k
+    # is the Rank-k of the text, where k is set in italics, and the ranking is counted in crops
+    _curve_style(ax, xlabel="$k$ (liczba pierwszych wycinków rankingu)", ylabel="Rank-$k$")
     for label, colour, values in series:
         ax.plot(ks, values, **_measured(colour, len(ks)))
-        # the curves meet on the right, so the values are written where they differ: at k = 1
-        ax.annotate(pl(values[0], 3), (1, values[0]), textcoords="offset points", xytext=(-6, 0),
+        # the curves meet on the right, so the values are written where they differ: at k = 1, with
+        # four decimals, as the Rank-1 of the tables and the values on the other figures
+        ax.annotate(pl(values[0]), (1, values[0]), textcoords="offset points", xytext=(-6, 0),
                     ha="right", va="center", fontsize=SIZE_NOTE, color=SLATE)
         print(f"{label}: " + " ".join(pl(v, 4) for v in values))
     ax.set_xticks(ks)
-    ax.set_xlim(-0.2, max_rank + 0.4)      # room on the left for the values at k = 1
+    ax.set_xlim(-0.5, max_rank + 0.4)      # room on the left for the values at k = 1
     ax.set_ylim(0.5, 1.0)
     _comma_axis(ax, step=0.1, digits=1)
     fig.tight_layout()
@@ -958,9 +961,9 @@ COMPARISON_WIDTH = 0.9                     # of the text width, the width at whi
 
 
 def similarity_label(value: float) -> str:
-    """A cosine similarity with a decimal comma and a typographic minus. Three decimals, as the values on
-    the CMC figure of the same section: with two, neighbouring results of two examples showed the same
-    number, one of them a wrong crop ranked just above the right one."""
+    """A cosine similarity with a decimal comma and a typographic minus. Three decimals, as the text gives
+    the similarities: with two, neighbouring results of two examples showed the same number, one of them a
+    wrong crop ranked just above the right one. The measures of the tables keep their four decimals."""
     text = pl(value, 3)
     if text in ("-0,000", "0,000"):
         return "0,000"
