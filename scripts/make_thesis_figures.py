@@ -929,7 +929,9 @@ def draw_cmc(runs_dir: Path, catalog_path: Path, out_dir: Path, max_rank: int = 
     ax.set_xticks(ks)
     ax.set_xlim(-0.5, max_rank + 0.4)      # room on the left for the values at k = 1
     ax.set_ylim(0.5, 1.0)
-    _comma_axis(ax, step=0.1, digits=1)
+    # two decimals, as on the mAP axes of the other figures; ticks every 0.05, which the author chose
+    # so that the values between the evaluated positions can be read off the grid
+    _comma_axis(ax, step=0.05, digits=2)
     fig.tight_layout()
     _legend_below(fig, [(colour, label) for label, colour, _ in series], ncol=1)
     _save(fig, out_dir, "krzywe_cmc")
