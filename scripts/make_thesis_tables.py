@@ -818,6 +818,43 @@ def reranking_table(runs_dir: Path, runs: tuple[str, ...] = FINAL_SEEDS) -> Tabl
         arraystretch=1.18, tabcolsep=3, width="0.97\\linewidth")
 
 
+# The first rows of the summary table of section 5.10, each from a single training: the models of the figure of
+# gains (``ladder_steps`` in make_thesis_figures.py), in its order and under its names. The starting variant has
+# the name it has in table 5.2, followed by the settings that the later rows change.
+SUMMARY_SINGLE_RUNS = (
+    ("Wariant PK-BH (ResNet-18, AUG-MIN, 40 epok)", "G1_PK_BH"), ("Próbkowanie PK-SA", "G1_PK_SA_BH"),
+    ("Zestaw AUG-MED", "G3_AUG_MED"), ("Ekstraktor ResNet-34", "G4_R34"),
+)
+
+
+def summary_table(runs_dir: Path, runs: tuple[str, ...] = FINAL_SEEDS) -> Table:
+    """Section 5.10: the configurations of the figure of gains with all four measures on the validation set.
+
+    The figure shows mAP alone, and the other measures of these configurations are spread over five tables of
+    chapter 5. The gains stand on the figure, so the table does not repeat them. The last two rows are the means
+    over the trainings of the final configuration, without re-ranking and with its combined variant, as in the two
+    tables of that configuration. The test set is left out, because no other configuration was evaluated on it.
+    """
+    values = [scores(runs_dir, run) for _, run in SUMMARY_SINGLE_RUNS]
+    plain = [scores(runs_dir, run) for run in runs]
+    reranked = []
+    for run in runs:
+        metrics = json.loads((runs_dir / run / "rerank_valid.json").read_text())["best"]["both"]["metrics"]
+        reranked.append(tuple(float(metrics[metric]) for metric in METRICS))
+    values += [tuple(statistics.mean(column) for column in zip(*per_seed, strict=True))
+               for per_seed in (plain, reranked)]
+    labels = [*(label for label, _ in SUMMARY_SINGLE_RUNS), "Zestaw AUG-STRONG, 60 epok", "Re-ranking, wariant łączony"]
+    return Table(
+        "wyniki-podsumowanie",
+        "Wyniki uzyskane na zbiorze walidacyjnym po kolejnych zmianach konfiguracji ze stratą trójkową, "
+        "od wariantu PK-BH z~pierwszego etapu do konfiguracji końcowej z~re-rankingiem",
+        "lrrrr", [["Konfiguracja", *METRIC_HEADER]],
+        [[label, *cells] for label, cells in zip(labels, metric_cells(values), strict=True)],
+        notes="W~czterech pierwszych wierszach podano wyniki pojedynczych treningów, a~w~dwóch ostatnich "
+              "średnie z~trzech treningów o~różnych ziarnach.",
+        arraystretch=1.18, tabcolsep=4.5, width="0.97\\linewidth")
+
+
 # The variants compared again in stage 5, all trained with seed 0 like the base they are compared with; the
 # entries of the first column start with a capital letter, as in the tables of chapters 3 and 4.
 VERIFIED_VARIANTS = (
@@ -940,6 +977,8 @@ def result_tables(runs: dict[str, dict], runs_dir: Path, bootstrap: dict[str, di
               "w~jednym treningu z~ziarnem~0. Wymiarowość efektywną $D_{\\mathrm{ef}}$ obliczono dla wszystkich "
               "wycinków walidacyjnych na podstawie wektorów cech wybranych modeli.",
         arraystretch=1.18, tabcolsep=4.5, width="0.97\\linewidth"))
+
+    tables.append(summary_table(runs_dir))
 
     # the challenge leaderboard next to the final configuration; a different split, so only for orientation
     test_files = [json.loads((runs_dir / run / "rerank_test.json").read_text()) for run in FINAL_SEEDS]

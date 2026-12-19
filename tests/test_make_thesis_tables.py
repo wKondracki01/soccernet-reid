@@ -361,6 +361,36 @@ def test_reranking_gain_agrees_with_the_mean_map_shown(tmp_path) -> None:
     assert rows[3][0] == "Wariant łączony" and rows[3][-1] == "+1,96"
 
 
+def test_summary_table_gives_all_four_measures_of_the_configurations_on_the_figure_of_gains(tmp_path) -> None:
+    script = _load_script()
+
+    def result(m: float) -> dict:
+        return {"epoch": 39, "mAP": m, "rank-1": m - 0.05, "rank-5": 0.94, "rank-10": 0.98}
+
+    single = dict(zip((run for _, run in script.SUMMARY_SINGLE_RUNS), (0.6805, 0.7476, 0.7903, 0.8083), strict=True))
+    final = dict(zip(script.FINAL_SEEDS, (0.8121, 0.8128, 0.8099), strict=True))
+    for run, m in {**single, **final}.items():
+        (tmp_path / run).mkdir()
+        (tmp_path / run / "eval_valid.json").write_text(json.dumps(result(m)))
+        if run in final:
+            (tmp_path / run / "rerank_valid.json").write_text(json.dumps(
+                {"baseline": result(m), "best": {"both": {"metrics": result(m + 0.0196)}}}))
+    table = script.summary_table(tmp_path)
+    text = script.render(table)
+    rows = [[cell.removeprefix("\\textbf{").removesuffix("}") for cell in row] for row in table.rows]
+    assert rows[0] == ["Wariant PK-BH (ResNet-18, AUG-MIN, 40 epok)", "0,6805", "0,6305", "0,9400", "0,9800"]
+    assert [row[1:3] for row in rows[4:]] == [["0,8116", "0,7616"], ["0,8312", "0,7812"]]    # means of three
+    # the same configurations as on the figure: their order, their names after the starting one and their mAP
+    ladder = sys.modules["make_thesis_figures"].ladder_steps(
+        {run: {"best": [40, m]} for run, m in {**single, **final}.items()}, tmp_path)
+    names = [label.replace("\n", " ") for label, _ in ladder]
+    assert [row[0] for row in rows[1:]] == [name[0].upper() + name[1:] for name in names[1:]]
+    assert [row[1] for row in rows] == [script.pl(value) for _, value in ladder]
+    # every name in the cells is upright, and the note tells the means from the single trainings
+    assert "\\emph" not in text and table.width == "0.97\\linewidth"
+    assert "wyniki pojedynczych treningów" in table.notes and "średnie z~trzech treningów" in table.notes
+
+
 def test_cost_grid_has_four_number_columns_of_one_width() -> None:
     script = _load_script()
     column = ">{\\raggedleft\\arraybackslash}p{0.18\\linewidth}"
