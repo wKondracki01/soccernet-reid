@@ -89,6 +89,31 @@ def test_ladder_adds_reranking_only_when_all_three_seeds_have_it(runs, tmp_path)
     assert len(steps) == 6 and steps[-1][1] == pytest.approx(0.832)
 
 
+def test_ladder_gains_are_counted_from_the_four_decimals_on_the_figure() -> None:
+    # the saved results in full: counted from them, the first gain would be 6.70 and the last 1.97
+    values = [0.680548, 0.747591, 0.790296, 0.808344, 0.811589, 0.831244]
+    assert _load_script().ladder_gains(values) == [6.71, 4.27, 1.80, 0.33, 1.96]
+
+
+def test_ladder_labels_use_the_names_of_the_thesis(runs, tmp_path) -> None:
+    labels = [label.replace("\n", " ") for label, _ in _load_script().ladder_steps(runs, tmp_path)]
+    assert labels == ["ResNet-18, PK-BH, AUG-MIN, 40 epok", "próbkowanie PK-SA", "zestaw AUG-MED",
+                      "ekstraktor ResNet-34", "zestaw AUG-STRONG, 60 epok"]
+
+
+def test_ladder_figure_is_saved_and_refuses_a_falling_map(runs, tmp_path) -> None:
+    pytest.importorskip("matplotlib")
+    import matplotlib
+
+    matplotlib.use("Agg")
+    script, out = _load_script(), tmp_path / "out"
+    script.draw_ladder(runs, tmp_path, out)
+    assert sorted(p.name for p in out.iterdir()) == ["narastajace_zyski.pdf", "narastajace_zyski.png"]
+    runs["G4_R34"] = _run(0.78)                          # lower than the model before it
+    with pytest.raises(ValueError, match="lowered the mAP"):
+        script.draw_ladder(runs, tmp_path, out)
+
+
 def test_learning_curves_are_saved_as_eight_separate_figures(tmp_path) -> None:
     pytest.importorskip("matplotlib")
     import matplotlib

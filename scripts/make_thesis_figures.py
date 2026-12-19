@@ -11,7 +11,8 @@ Inputs (all written by earlier steps, nothing is trained or evaluated here)
     outputs/catalog.parquet and the dataset images   (only for ``augment``, ``cmc`` and ``wyszukiwanie``)
 
 Figures (``--only`` picks a subset; each is saved as .pdf and .png)
-    ladder      validation mAP after each step from the starting point to the final model
+    ladder      validation mAP after every change of the configuration, from the PK-BH variant of stage 1 to
+                the final configuration with re-ranking, with the gain of each change
     curves      learning curves, eight separate figures: the augmentation sets on ResNet-18 with their
                 training loss and share of zero-loss steps, both classification losses of stage 2
                 with their training loss, AUG-MED against AUG-STRONG in stage 5 with their training
@@ -135,13 +136,19 @@ def _save(fig, out_dir: Path, name: str) -> None:
 
 
 def ladder_steps(runs: dict[str, dict], runs_dir: Path) -> list[tuple[str, float]]:
-    """(label, validation mAP) for every step of the ladder; each step changes one thing."""
+    """(label, validation mAP) of the starting variant and of the model after every change of the configuration.
+
+    The ladder starts from the PK-BH variant of stage 1, not from the triplet-loss reference of table 5.1: the
+    reference has the same configuration but was trained for 60 epochs, and the first four models here were
+    all trained for 40. Each label names what has changed in the words of the thesis. The fifth step changes
+    two things at once, the augmentation set and the number of epochs, and its value is the mean of the three
+    final trainings, while the first four come from single trainings. Re-ranking is the combined variant."""
     steps = [
-        ("punkt wyjścia\nR18, PK, AUG-MIN", best_map(runs["G1_PK_BH"])),
-        ("sampler\nPK-SA", best_map(runs["G1_PK_SA_BH"])),
-        ("augmentacje\nAUG-MED", best_map(runs["G3_AUG_MED"])),
-        ("sieć\nResNet-34", best_map(runs["G4_R34"])),
-        ("AUG-STRONG,\n60 epok", mean_best(runs, FINAL_SEEDS)),
+        ("ResNet-18,\nPK-BH, AUG-MIN,\n40 epok", best_map(runs["G1_PK_BH"])),
+        ("próbkowanie\nPK-SA", best_map(runs["G1_PK_SA_BH"])),
+        ("zestaw\nAUG-MED", best_map(runs["G3_AUG_MED"])),
+        ("ekstraktor\nResNet-34", best_map(runs["G4_R34"])),
+        ("zestaw\nAUG-STRONG,\n60 epok", mean_best(runs, FINAL_SEEDS)),
     ]
     reranked = []
     for name in FINAL_SEEDS:
@@ -149,8 +156,15 @@ def ladder_steps(runs: dict[str, dict], runs_dir: Path) -> list[tuple[str, float
         if path.exists():
             reranked.append(json.loads(path.read_text())["best"]["both"]["metrics"]["mAP"])
     if len(reranked) == len(FINAL_SEEDS):
-        steps.append(("re-ranking", statistics.mean(reranked)))
+        steps.append(("re-ranking,\nwariant\nłączony", statistics.mean(reranked)))
     return steps
+
+
+def ladder_gains(values: list[float]) -> list[float]:
+    """Gains between consecutive values in percentage points, counted from the four decimals that the figure
+    and the tables show, so that they agree with the differences given in the text (6.71, not 6.70)."""
+    shown = [round(v, 4) for v in values]
+    return [round(100 * (after - before), 2) for before, after in zip(shown, shown[1:])]
 
 
 def draw_ladder(runs: dict[str, dict], runs_dir: Path, out_dir: Path) -> None:
@@ -158,23 +172,28 @@ def draw_ladder(runs: dict[str, dict], runs_dir: Path, out_dir: Path) -> None:
 
     steps = ladder_steps(runs, runs_dir)
     xs, ys = list(range(len(steps))), [v for _, v in steps]
+    gains = ladder_gains(ys)
+    if min(gains) <= 0:
+        raise ValueError("a change lowered the mAP: the labels and their place assume a rising line")
     width = 0.9 * TEXT_WIDTH_IN                  # printed at 0.9 of the text width
-    fig, ax = plt.subplots(figsize=(width, 0.5 * width))
-    _curve_style(ax, xlabel="", ylabel="mAP")
+    fig, ax = plt.subplots(figsize=(width, 0.54 * width))
+    _curve_style(ax, xlabel="kolejne zmiany konfiguracji", ylabel="mAP")
     ax.plot(xs, ys, **_measured(CURVE_1, len(xs)))
-    for i, (x, y) in enumerate(zip(xs, ys, strict=True)):
-        if i == 0:   # the line leaves this point upwards: the label goes underneath
-            ax.annotate(pl(y), (x, y), textcoords="offset points", xytext=(0, -8), ha="center",
-                        va="top", fontsize=SIZE_NOTE, color=SLATE)
-            continue
+    for x, y, gain in zip(xs, ys, [None, *gains], strict=True):
         # p.p. (punkt procentowy) is written with dots, as in the headers of the tables
-        text = f"{pl(y)}\n(+{pl(100 * (y - ys[i - 1]), 1)} p.p.)"
-        ax.annotate(text, (x, y), textcoords="offset points", xytext=(0, 7), ha="center",
+        text = pl(y) if gain is None else f"{pl(y)}\n(+{pl(gain, 2)} p.p.)"
+        # every label stands to the upper left of its point, over the segment that leads to it: the line
+        # leaves the point to the right and upwards, and ran into the labels centred above the points
+        ax.annotate(text, (x, y), textcoords="offset points", xytext=(3, 6), ha="right",
                     va="bottom", fontsize=SIZE_NOTE, color=SLATE, linespacing=1.15)
     ax.set_xticks(xs)
     ax.set_xticklabels([label for label, _ in steps], fontsize=SIZE_NOTE, color=SLATE)
-    ax.set_ylim(min(ys) - 0.03, max(ys) + 0.035)
     ax.set_xlim(-0.5, len(steps) - 0.5)
+    # the axis starts on the labelled 0.65, and the room above 0.85 is for the label of the highest point
+    low, high = 0.65, 0.87
+    if not all(low + 0.01 < y < high - 0.03 for y in ys):
+        raise ValueError("a point or its label would leave the plot: widen the y limits")
+    ax.set_ylim(low, high)
     _comma_axis(ax, step=0.05)
     fig.tight_layout()
     _save(fig, out_dir, "narastajace_zyski")
