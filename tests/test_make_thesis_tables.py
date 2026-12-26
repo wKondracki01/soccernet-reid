@@ -380,11 +380,11 @@ def test_summary_table_gives_all_four_measures_of_the_configurations_on_the_figu
     rows = [[cell.removeprefix("\\textbf{").removesuffix("}") for cell in row] for row in table.rows]
     assert rows[0] == ["Wariant PK-BH (ResNet-18, AUG-MIN, 40 epok)", "0,6805", "0,6305", "0,9400", "0,9800"]
     assert [row[1:3] for row in rows[4:]] == [["0,8116", "0,7616"], ["0,8312", "0,7812"]]    # means of three
-    # the same configurations as on the figure: their order, their names after the starting one and their mAP
+    # the same configurations as on the figure: their order, their names and their mAP
     ladder = sys.modules["make_thesis_figures"].ladder_steps(
         {run: {"best": [40, m]} for run, m in {**single, **final}.items()}, tmp_path)
     names = [label.replace("\n", " ") for label, _ in ladder]
-    assert [row[0] for row in rows[1:]] == [name[0].upper() + name[1:] for name in names[1:]]
+    assert [row[0] for row in rows] == [name[0].upper() + name[1:] for name in names]
     assert [row[1] for row in rows] == [script.pl(value) for _, value in ladder]
     # every name in the cells is upright, and the note tells the means from the single trainings
     assert "\\emph" not in text and table.width == "0.97\\linewidth"

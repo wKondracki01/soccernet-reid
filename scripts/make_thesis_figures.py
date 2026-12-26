@@ -140,11 +140,12 @@ def ladder_steps(runs: dict[str, dict], runs_dir: Path) -> list[tuple[str, float
 
     The ladder starts from the PK-BH variant of stage 1, not from the triplet-loss reference of table 5.1: the
     reference has the same configuration but was trained for 60 epochs, and the first four models here were
-    all trained for 40. Each label names what has changed in the words of the thesis. The fifth step changes
+    all trained for 40. The first label names the starting variant as the summary table does, and each of the
+    others names what has changed in the words of the thesis. The fifth step changes
     two things at once, the augmentation set and the number of epochs, and its value is the mean of the three
     final trainings, while the first four come from single trainings. Re-ranking is the combined variant."""
     steps = [
-        ("ResNet-18,\nPK-BH, AUG-MIN,\n40 epok", best_map(runs["G1_PK_BH"])),
+        ("wariant PK-BH\n(ResNet-18,\nAUG-MIN, 40 epok)", best_map(runs["G1_PK_BH"])),
         ("próbkowanie\nPK-SA", best_map(runs["G1_PK_SA_BH"])),
         ("zestaw\nAUG-MED", best_map(runs["G3_AUG_MED"])),
         ("ekstraktor\nResNet-34", best_map(runs["G4_R34"])),

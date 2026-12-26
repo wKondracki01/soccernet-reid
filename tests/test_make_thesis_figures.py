@@ -97,7 +97,7 @@ def test_ladder_gains_are_counted_from_the_four_decimals_on_the_figure() -> None
 
 def test_ladder_labels_use_the_names_of_the_thesis(runs, tmp_path) -> None:
     labels = [label.replace("\n", " ") for label, _ in _load_script().ladder_steps(runs, tmp_path)]
-    assert labels == ["ResNet-18, PK-BH, AUG-MIN, 40 epok", "próbkowanie PK-SA", "zestaw AUG-MED",
+    assert labels == ["wariant PK-BH (ResNet-18, AUG-MIN, 40 epok)", "próbkowanie PK-SA", "zestaw AUG-MED",
                       "ekstraktor ResNet-34", "zestaw AUG-STRONG, 60 epok"]
 
 
