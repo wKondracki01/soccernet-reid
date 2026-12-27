@@ -391,9 +391,9 @@ def test_summary_table_gives_all_four_measures_of_the_configurations_on_the_figu
     assert [row[1] for row in rows] == [script.pl(value) for _, value in ladder]
     # every name in the cells is upright, and the note tells the means from the single trainings
     assert "\\emph" not in text and table.width == "0.97\\linewidth"
-    assert "wyniki pojedynczych treningów z~ziarnem~0" in table.notes and "średnie z~trzech treningów" in table.notes
-    # the note points to the two tables of the final configuration, where its three trainings stand in detail
-    assert "(tabele~\\ref{tab:wyniki-koncowa} i~\\ref{tab:wyniki-reranking})" in table.notes
+    # the note as the author set it in the thesis: the seed of the single trainings, and no pointers to tables
+    assert table.notes == ("W~czterech pierwszych wierszach podano wyniki pojedynczych treningów z~ziarnem~0, "
+                           "a~w~dwóch ostatnich średnie z~trzech treningów o~różnych ziarnach.")
     # the seed in the note is read from the logs: a single training with another seed stops the table
     last = script.SUMMARY_SINGLE_RUNS[-1][1]
     (tmp_path / last / "stdout.log").write_text("\n".join(["=" * 70, CONFIG.replace("seed: 0", "seed: 1"), "=" * 70]))
