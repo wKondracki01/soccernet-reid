@@ -834,7 +834,14 @@ def summary_table(runs_dir: Path, runs: tuple[str, ...] = FINAL_SEEDS) -> Table:
     chapter 5. The gains stand on the figure, so the table does not repeat them. The last two rows are the means
     over the trainings of the final configuration, without re-ranking and with its combined variant, as in the two
     tables of that configuration. The test set is left out, because no other configuration was evaluated on it.
+    The note gives the seed of the single trainings, as the notes of the stage-5 variants and of the embedding
+    sizes do, so the seed is read from their logs. It also points to the two tables of the final configuration,
+    as the note of the embedding sizes does: the first holds the results of its three trainings and their
+    deviation, the second the means after re-ranking with the deviation of mAP.
     """
+    seeds = {run: run_config(runs_dir, run)["seed"] for _, run in SUMMARY_SINGLE_RUNS}
+    if set(seeds.values()) != {0}:
+        raise ValueError(f"the note of the summary table gives the single trainings seed 0, but they have {seeds}")
     values = [scores(runs_dir, run) for _, run in SUMMARY_SINGLE_RUNS]
     plain = [scores(runs_dir, run) for run in runs]
     reranked = []
@@ -850,8 +857,9 @@ def summary_table(runs_dir: Path, runs: tuple[str, ...] = FINAL_SEEDS) -> Table:
         "od wariantu PK-BH z~pierwszego etapu do konfiguracji końcowej z~re-rankingiem",
         "lrrrr", [["Konfiguracja", *METRIC_HEADER]],
         [[label, *cells] for label, cells in zip(labels, metric_cells(values), strict=True)],
-        notes="W~czterech pierwszych wierszach podano wyniki pojedynczych treningów, a~w~dwóch ostatnich "
-              "średnie z~trzech treningów o~różnych ziarnach.",
+        notes="W~czterech pierwszych wierszach podano wyniki pojedynczych treningów z~ziarnem~0, a~w~dwóch ostatnich "
+              "średnie z~trzech treningów o~różnych ziarnach (tabele~\\ref{tab:wyniki-koncowa} "
+              "i~\\ref{tab:wyniki-reranking}).",
         arraystretch=1.18, tabcolsep=4.5, width="0.97\\linewidth")
 
 

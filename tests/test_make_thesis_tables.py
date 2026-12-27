@@ -370,7 +370,10 @@ def test_summary_table_gives_all_four_measures_of_the_configurations_on_the_figu
     single = dict(zip((run for _, run in script.SUMMARY_SINGLE_RUNS), (0.6805, 0.7476, 0.7903, 0.8083), strict=True))
     final = dict(zip(script.FINAL_SEEDS, (0.8121, 0.8128, 0.8099), strict=True))
     for run, m in {**single, **final}.items():
-        (tmp_path / run).mkdir()
+        if run in single:
+            _write_run(tmp_path, run)               # the log of the run, with seed 0
+        else:
+            (tmp_path / run).mkdir()
         (tmp_path / run / "eval_valid.json").write_text(json.dumps(result(m)))
         if run in final:
             (tmp_path / run / "rerank_valid.json").write_text(json.dumps(
@@ -388,7 +391,14 @@ def test_summary_table_gives_all_four_measures_of_the_configurations_on_the_figu
     assert [row[1] for row in rows] == [script.pl(value) for _, value in ladder]
     # every name in the cells is upright, and the note tells the means from the single trainings
     assert "\\emph" not in text and table.width == "0.97\\linewidth"
-    assert "wyniki pojedynczych treningów" in table.notes and "średnie z~trzech treningów" in table.notes
+    assert "wyniki pojedynczych treningów z~ziarnem~0" in table.notes and "średnie z~trzech treningów" in table.notes
+    # the note points to the two tables of the final configuration, where its three trainings stand in detail
+    assert "(tabele~\\ref{tab:wyniki-koncowa} i~\\ref{tab:wyniki-reranking})" in table.notes
+    # the seed in the note is read from the logs: a single training with another seed stops the table
+    last = script.SUMMARY_SINGLE_RUNS[-1][1]
+    (tmp_path / last / "stdout.log").write_text("\n".join(["=" * 70, CONFIG.replace("seed: 0", "seed: 1"), "=" * 70]))
+    with pytest.raises(ValueError, match="seed 0"):
+        script.summary_table(tmp_path)
 
 
 def test_cost_grid_has_four_number_columns_of_one_width() -> None:
