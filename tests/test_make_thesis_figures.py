@@ -194,6 +194,42 @@ def test_extractor_columns_cover_stage_4_with_at_most_three_series_per_panel() -
             assert label.endswith(" + fc") == (not run.endswith("_CONV"))
 
 
+def test_both_stage_1_figures_draw_the_runs_of_the_batch_script_in_the_same_colours() -> None:
+    script = _load_script()
+    path = Path(__file__).resolve().parent.parent / "scripts" / "batch_hardness_by_epoch.py"
+    spec = importlib.util.spec_from_file_location("batch_hardness_by_epoch_for_figures", path)
+    batches = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(batches)
+    names = [name for _, column in script.STAGE1_SAMPLERS for name in column]
+    assert names == list(batches.STAGE1_RUNS)
+    assert [title for title, _ in script.STAGE1_SAMPLERS] == ["Próbkowanie PK", "Próbkowanie PK-SA"]
+    # in each panel the same selection of triplets in the same colour, under the names of the thesis
+    assert [label for _, label in script.STAGE1_SELECTION] == ["dobór BH", "dobór SH", "dobór BH i pamięć XBM"]
+    for _, column in script.STAGE1_SAMPLERS:
+        assert [name.endswith("_SH") for name in column] == [False, True, False]
+        assert [name.endswith("_XBM") for name in column] == [False, False, True]
+
+
+def test_batch_figure_draws_lines_with_a_legend_of_lines(tmp_path) -> None:
+    pytest.importorskip("matplotlib")
+    import matplotlib
+
+    matplotlib.use("Agg")
+    import matplotlib.pyplot as plt
+
+    script = _load_script()
+    hardness = {name: {"hard_triplets_by_epoch": [0.7, 0.2, 0.05], "zero_loss_by_epoch": [0.0, 0.1, 0.5]}
+                for _, column in script.STAGE1_SAMPLERS for name in column}
+    script.draw_sampling_batches(hardness, tmp_path)
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["krzywe_partie_dobor.pdf", "krzywe_partie_dobor.png"]
+    fig, _ = plt.subplots()
+    script._legend_below(fig, [], extra=script._line_items(list(script.STAGE1_SELECTION)))
+    (legend,) = fig.legends                                  # the series in one row
+    assert [text.get_text() for text in legend.get_texts()] == [label for _, label in script.STAGE1_SELECTION]
+    assert all(line.get_marker() in (None, "None", "") for line in legend.get_lines())
+    plt.close(fig)
+
+
 def _initialisation_inputs(runs: dict[str, dict], tmp_path: Path) -> dict[str, dict]:
     """The runs of the initialisation figure: Circle from the reviews, the stopped run from its log."""
     runs["G5_CIRCLE"] = _run(0.80, [0.73, 0.78, 0.80])

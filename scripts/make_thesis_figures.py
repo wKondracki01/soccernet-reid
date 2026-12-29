@@ -3,6 +3,7 @@
 Inputs (all written by earlier steps, nothing is trained or evaluated here)
     outputs/_g/REVIEW_*.json   per-run validation curves and best epochs
     outputs/_g/ZERO_LOSS_BY_EPOCH.json   scripts/zero_loss_by_epoch.py (only for ``curves``)
+    outputs/_g/BATCH_HARDNESS_BY_EPOCH.json   scripts/batch_hardness_by_epoch.py (only for ``partie``)
     outputs/_g/speed.json      scripts/benchmark_speed.py (only for ``cost``)
     outputs/runs/RUN/rerank_valid.json   scripts/eval_rerank.py (only for ``ladder`` and ``wyszukiwanie``)
     outputs/runs/G6_SCRATCH/stdout.log   validation of the interrupted run (only for ``inicjalizacja``)
@@ -20,7 +21,10 @@ Figures (``--only`` picks a subset; each is saved as .pdf and .png)
                 the two cross-entropy reference runs with their training loss, the sampling variants
                 of stage 1, the eight feature extractors of stage 4 with their training loss, and four
                 variants of stage 5 against the base configuration
-    dimension   validation mAP against the embedding size, with the range of the three final seeds
+    partie      the sampling variants of stage 1 laid out as in their learning curves, with the share of the
+                anchors of a training batch that form a hard triplet and the share of zero-loss steps, in
+                every epoch
+    dimension  validation mAP against the embedding size, with the range of the three final seeds
     inicjalizacja  validation mAP of pretrained and randomly initialised models, and under it the mean
                 distance between the embeddings of a training batch in every epoch
     cost        validation mAP against the inference time of the backbone
@@ -209,6 +213,13 @@ CURVE_FIGURES = ("krzywe_augmentacja", "krzywe_klasyfikacja", "krzywe_konfigurac
 # mAP stays far below the scale of the others (the thesis says so in the text).
 STAGE5_VARIANT_PANELS = (("Pamięć XBM", "G5_XBM"), ("Próbkowanie PK", "G5_PK"),
                          ("Strata Circle", "G5_CIRCLE"), ("Strata Multi-Similarity", "G5_MS"))
+
+# Stage 1: one panel per sampler, one colour per selection of triplets, in the same order in each panel.
+# Both figures of the stage use them: validation mAP (krzywe_dobor) and the batch diagnostics
+# (krzywe_partie_dobor), so that a colour stands for the same variant in both.
+STAGE1_SELECTION = ((CURVE_1, "dobór BH"), (CURVE_2, "dobór SH"), (CURVE_3, "dobór BH i pamięć XBM"))
+STAGE1_SAMPLERS = (("Próbkowanie PK", ("G1_PK_BH", "G1_PK_SH", "G1_PK_BH_XBM")),
+                   ("Próbkowanie PK-SA", ("G1_PK_SA_BH", "G1_PK_SA_SH", "G1_PK_SA_BH_XBM")))
 
 
 def _curve_style(ax, xlabel: str = "epoka", ylabel: str | None = "mAP",
@@ -538,9 +549,7 @@ def draw_curves(runs: dict[str, dict], out_dir: Path) -> None:
     # stage 1 on ResNet-18: batch-hard, semi-hard and batch-hard with XBM, one panel per sampler on one
     # mAP scale; the random sampler stays close to the untrained network and is left out
     fig, axes = plt.subplots(1, 2, figsize=(TEXT_WIDTH_IN, 2.7), sharey=True)
-    selection = ((CURVE_1, "dobór BH"), (CURVE_2, "dobór SH"), (CURVE_3, "dobór BH i pamięć XBM"))
-    samplers = (("Próbkowanie PK", ("G1_PK_BH", "G1_PK_SH", "G1_PK_BH_XBM")),
-                ("Próbkowanie PK-SA", ("G1_PK_SA_BH", "G1_PK_SA_SH", "G1_PK_SA_BH_XBM")))
+    selection, samplers = STAGE1_SELECTION, STAGE1_SAMPLERS
     for ax, (title, names) in zip(axes, samplers, strict=True):
         _curve_style(ax, ylabel="mAP" if ax is axes[0] else None, title=title)
         _comma_axis(ax, step=0.05)
@@ -696,6 +705,46 @@ def draw_initialisation(runs: dict[str, dict], runs_dir: Path, distance: dict[st
     fig.tight_layout()
     _legend_below(fig, [(CURVE_1, "wagi ImageNet"), (CURVE_2, "wagi losowe")], best=True, solid=1.0)
     _save(fig, out_dir, "krzywe_inicjalizacja")
+    plt.close(fig)
+
+
+HARDNESS_FILE = "BATCH_HARDNESS_BY_EPOCH.json"     # written by scripts/batch_hardness_by_epoch.py
+
+
+def _line_items(entries: list[tuple[str, str]]) -> list[tuple]:
+    """(handle, label) pairs of series drawn only as continuous lines, for a figure without evaluations."""
+    from matplotlib.lines import Line2D
+
+    return [(Line2D([0], [0], color=colour, linewidth=1.0, solid_capstyle="round"), label)
+            for colour, label in entries]
+
+
+def draw_sampling_batches(hardness: dict[str, dict], out_dir: Path) -> None:
+    """Stage 1 laid out as krzywe_dobor: one column per sampler, one colour per selection of triplets.
+    Top row: the share of the anchors of a training batch that form a hard triplet, the mean of the
+    measurements of every epoch. Bottom row: the share of the steps of every epoch with zero loss.
+    Both are values of every epoch, so every series is a continuous line, in the legend as well
+    (``hardness`` as written by scripts/batch_hardness_by_epoch.py)."""
+    import matplotlib.pyplot as plt
+
+    fig, axes = plt.subplots(2, 2, sharex=True, sharey="row", figsize=(TEXT_WIDTH_IN, 4.5))
+    for column, (title, names) in enumerate(STAGE1_SAMPLERS):
+        top, bottom = axes[0, column], axes[1, column]
+        _curve_style(top, xlabel="", ylabel="kotwice z trójką trudną [%]" if column == 0 else None, title=title)
+        _curve_style(bottom, ylabel="kroki z zerową stratą [%]" if column == 0 else None)
+        _comma_axis(top, digits=0, step=20)
+        _comma_axis(bottom, digits=0, step=10)
+        for name, (colour, _) in zip(names, STAGE1_SELECTION, strict=True):
+            for ax, key in ((top, "hard_triplets_by_epoch"), (bottom, "zero_loss_by_epoch")):
+                values = [100 * v for v in hardness[name][key]]
+                ax.plot(range(1, len(values) + 1), values, color=colour, linewidth=1.0, solid_capstyle="round")
+    axes[1, 0].set_xticks(list(range(0, 41, 10)))
+    axes[1, 0].set_xlim(0, 42)
+    axes[0, 0].set_ylim(0, 80)
+    axes[1, 0].set_ylim(0, 60)
+    fig.tight_layout()
+    _legend_below(fig, [], extra=_line_items(list(STAGE1_SELECTION)))
+    _save(fig, out_dir, "krzywe_partie_dobor")
     plt.close(fig)
 
 
@@ -1253,7 +1302,7 @@ def draw_retrieval(runs_dir: Path, catalog_path: Path, out_dir: Path) -> None:
                               titles=("Bez re-rankingu", "Z re-rankingiem"))
 
 
-FIGURES = ("ladder", "curves", "dimension", "inicjalizacja", "cost", "augment", "cmc", "wyszukiwanie")
+FIGURES = ("ladder", "curves", "partie", "dimension", "inicjalizacja", "cost", "augment", "cmc", "wyszukiwanie")
 
 
 def main() -> int:
@@ -1278,6 +1327,11 @@ def main() -> int:
         if not zero_loss.exists():
             raise SystemExit(f"{zero_loss} is missing: run scripts/zero_loss_by_epoch.py first")
         draw_curves(with_zero_loss(runs, zero_loss), args.out)
+    if "partie" in args.only:
+        hardness = args.reviews / HARDNESS_FILE
+        if not hardness.exists():
+            raise SystemExit(f"{hardness} is missing: run scripts/batch_hardness_by_epoch.py first")
+        draw_sampling_batches(json.loads(hardness.read_text()), args.out)
     if "dimension" in args.only:
         draw_dimension(runs, args.out)
     if "inicjalizacja" in args.only:
