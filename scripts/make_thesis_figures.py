@@ -24,6 +24,8 @@ Figures (``--only`` picks a subset; each is saved as .pdf and .png)
     partie      the sampling variants of stage 1 laid out as in their learning curves, with the share of the
                 anchors of a training batch that form a hard triplet and the share of zero-loss steps, in
                 every epoch
+    roznice     the difference of validation mAP between two variants after every evaluation, in stage 1 and
+                in stage 5: PK-SA against PK, and batch-hard with XBM against batch-hard alone, one panel each
     dimension  validation mAP against the embedding size, with the range of the three final seeds
     inicjalizacja  validation mAP of pretrained and randomly initialised models, and under it the mean
                 distance between the embeddings of a training batch in every epoch
@@ -748,6 +750,65 @@ def draw_sampling_batches(hardness: dict[str, dict], out_dir: Path) -> None:
     plt.close(fig)
 
 
+# The same change of the configuration in stage 1 and in stage 5, one panel per change: (title, (variant,
+# reference) of stage 1, (variant, reference) of stage 5). All six runs were trained with seed 0, and every
+# pair was evaluated at the same epochs. Stage 5 compares PK and XBM with the base configuration (PK-SA-BH).
+STAGE_DIFFERENCE_PANELS = (
+    ("Próbkowanie PK-SA wobec PK", (("G1_PK_SA_BH", "G1_PK_BH"), ("G5_REF", "G5_PK"))),
+    ("Dobór BH i pamięć XBM wobec doboru BH", (("G1_PK_SA_BH_XBM", "G1_PK_SA_BH"), ("G5_XBM", "G5_REF"))),
+)
+STAGE_DIFFERENCE_SERIES = ((CURVE_1, "etap 1 (ResNet-18, AUG-MIN, 40 epok)"),
+                           (CURVE_2, "etap 5 (ResNet-34, AUG-MED, 60 epok)"))
+# y limits of the two panels and the step of their ticks, in percentage points
+STAGE_DIFFERENCE_LIMITS = ((0, 12, 2), (-20, 4, 4))
+
+
+def map_differences(variant: dict, reference: dict) -> tuple[list[int], list[float]]:
+    """(epochs, mAP of ``variant`` minus mAP of ``reference`` in percentage points) at every evaluation,
+    counted from the four decimals that the tables and the text show, as the gains of the ladder: from the
+    saved results in full the last difference of XBM in stage 5 would be -0.47, while the text gives
+    0.7980 against 0.8028, that is 0.48 less. Both runs must have been evaluated at the same epochs."""
+    epochs, variant_map = curve(variant)
+    reference_epochs, reference_map = curve(reference)
+    if epochs != reference_epochs:
+        raise ValueError(f"the runs were evaluated at different epochs: {epochs} and {reference_epochs}")
+    return epochs, [round(100 * (round(a, 4) - round(b, 4)), 2) for a, b in zip(variant_map, reference_map)]
+
+
+def points_label(value: float) -> str:
+    """Whole percentage points on an axis, with a typographic minus below zero."""
+    text = pl(value, 0)
+    return "0" if text in ("-0", "0") else text.replace("-", "−")
+
+
+def draw_stage_differences(runs: dict[str, dict], out_dir: Path) -> None:
+    """The difference of validation mAP between the runs of STAGE_DIFFERENCE_PANELS after every evaluation,
+    stage 1 and stage 5 in the colours of STAGE_DIFFERENCE_SERIES. Evaluations, so markers on a dashed line.
+    The panels have their own scales, so each names its y axis, and a line marks equal mAP."""
+    import matplotlib.pyplot as plt
+    from matplotlib.ticker import FuncFormatter, MultipleLocator
+
+    fig, axes = plt.subplots(1, 2, figsize=(TEXT_WIDTH_IN, 2.7))
+    for ax, (title, pairs), (low, high, step) in zip(axes, STAGE_DIFFERENCE_PANELS, STAGE_DIFFERENCE_LIMITS,
+                                                     strict=True):
+        _curve_style(ax, ylabel="różnica mAP [p.p.]", title=title)
+        ax.axhline(0, color=RULE, linewidth=0.8, zorder=1)
+        ax.set_xticks(list(range(0, 61, 10)))
+        ax.set_xlim(0, 62)
+        for (variant, reference), (colour, _) in zip(pairs, STAGE_DIFFERENCE_SERIES, strict=True):
+            epochs, values = map_differences(runs[variant], runs[reference])
+            if not all(low < v < high for v in values):
+                raise ValueError(f"{variant} against {reference} leaves the y limits {low} to {high}: widen them")
+            ax.plot(epochs, values, zorder=2, **_measured(colour, len(epochs)))
+        ax.set_ylim(low, high)
+        ax.yaxis.set_major_locator(MultipleLocator(step))
+        ax.yaxis.set_major_formatter(FuncFormatter(lambda v, _: points_label(v)))
+    fig.tight_layout(w_pad=2.0)
+    _legend_below(fig, list(STAGE_DIFFERENCE_SERIES))
+    _save(fig, out_dir, "krzywe_roznice_etapow")
+    plt.close(fig)
+
+
 def dimension_points(runs: dict[str, dict]) -> list[tuple[int, float, float, float]]:
     """(D, mAP, lowest, highest); D = 512 is the mean of the three final seeds with their range."""
     points = []
@@ -1302,7 +1363,8 @@ def draw_retrieval(runs_dir: Path, catalog_path: Path, out_dir: Path) -> None:
                               titles=("Bez re-rankingu", "Z re-rankingiem"))
 
 
-FIGURES = ("ladder", "curves", "partie", "dimension", "inicjalizacja", "cost", "augment", "cmc", "wyszukiwanie")
+FIGURES = ("ladder", "curves", "partie", "roznice", "dimension", "inicjalizacja", "cost", "augment", "cmc",
+           "wyszukiwanie")
 
 
 def main() -> int:
@@ -1332,6 +1394,8 @@ def main() -> int:
         if not hardness.exists():
             raise SystemExit(f"{hardness} is missing: run scripts/batch_hardness_by_epoch.py first")
         draw_sampling_batches(json.loads(hardness.read_text()), args.out)
+    if "roznice" in args.only:
+        draw_stage_differences(runs, args.out)
     if "dimension" in args.only:
         draw_dimension(runs, args.out)
     if "inicjalizacja" in args.only:

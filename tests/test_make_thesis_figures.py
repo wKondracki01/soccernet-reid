@@ -230,6 +230,50 @@ def test_batch_figure_draws_lines_with_a_legend_of_lines(tmp_path) -> None:
     plt.close(fig)
 
 
+def test_map_differences_are_counted_from_the_four_decimals_at_the_same_epochs() -> None:
+    script = _load_script()
+    # the last evaluation of XBM against the base configuration in stage 5: in full the difference is -0.47
+    variant, reference = _run(0.80347, [0.61, 0.79804]), _run(0.80353, [0.79, 0.80276])
+    assert script.map_differences(variant, reference) == ([5, 10], [-18.0, -0.48])
+    with pytest.raises(ValueError, match="different epochs"):
+        script.map_differences(_run(0.8, [0.7, 0.8, 0.8]), reference)
+
+
+def test_points_label_gives_whole_points_with_a_minus_sign() -> None:
+    labels = [_load_script().points_label(v) for v in (-20, -4, -0.0, 0, 12)]
+    assert labels == ["−20", "−4", "0", "0", "12"]
+
+
+def test_stage_difference_panels_compare_the_same_change_in_stage_1_and_stage_5() -> None:
+    script = _load_script()
+    assert [title for title, _ in script.STAGE_DIFFERENCE_PANELS] == [
+        "Próbkowanie PK-SA wobec PK", "Dobór BH i pamięć XBM wobec doboru BH"]
+    # (variant, reference) of stage 1, then of stage 5, in the order of the series
+    assert [pairs for _, pairs in script.STAGE_DIFFERENCE_PANELS] == [
+        (("G1_PK_SA_BH", "G1_PK_BH"), ("G5_REF", "G5_PK")),
+        (("G1_PK_SA_BH_XBM", "G1_PK_SA_BH"), ("G5_XBM", "G5_REF"))]
+    assert script.BASE_SEEDS[0] == "G5_REF"                  # stage 5 compares with the base trained with seed 0
+    assert [label for _, label in script.STAGE_DIFFERENCE_SERIES] == [
+        "etap 1 (ResNet-18, AUG-MIN, 40 epok)", "etap 5 (ResNet-34, AUG-MED, 60 epok)"]
+
+
+def test_stage_difference_figure_is_saved_and_refuses_a_difference_off_its_scale(tmp_path) -> None:
+    pytest.importorskip("matplotlib")
+    import matplotlib
+
+    matplotlib.use("Agg")
+    script = _load_script()
+    runs = {name: _run(curve[-1], curve) for name, curve in {
+        "G1_PK_BH": [0.60, 0.65, 0.68], "G1_PK_SA_BH": [0.69, 0.74, 0.75], "G1_PK_SA_BH_XBM": [0.65, 0.73, 0.76],
+        "G5_PK": [0.66, 0.72, 0.75], "G5_REF": [0.70, 0.75, 0.80], "G5_XBM": [0.55, 0.74, 0.80]}.items()}
+    out = tmp_path / "out"
+    script.draw_stage_differences(runs, out)
+    assert sorted(p.name for p in out.iterdir()) == ["krzywe_roznice_etapow.pdf", "krzywe_roznice_etapow.png"]
+    runs["G5_XBM"] = _run(0.80, [0.50, 0.74, 0.80])         # 20 points below the base configuration
+    with pytest.raises(ValueError, match="y limits"):
+        script.draw_stage_differences(runs, out)
+
+
 def _initialisation_inputs(runs: dict[str, dict], tmp_path: Path) -> dict[str, dict]:
     """The runs of the initialisation figure: Circle from the reviews, the stopped run from its log."""
     runs["G5_CIRCLE"] = _run(0.80, [0.73, 0.78, 0.80])
